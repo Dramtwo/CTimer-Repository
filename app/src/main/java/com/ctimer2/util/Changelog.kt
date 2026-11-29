@@ -17,6 +17,14 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            versionCode = 33,
+            versionName = "2.11.1",
+            title = "署名修正",
+            items = listOf(
+                "关于页的撰稿人改为 @Boziwan，Deepseek 只作为所用模型标注，不再与作者并列"
+            )
+        ),
+        Entry(
             versionCode = 32,
             versionName = "2.11.0",
             title = "安全加固 & 渲染优化",

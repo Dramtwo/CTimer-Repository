@@ -454,7 +454,7 @@ private fun AboutSection() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "来自 Boziwan   And   Deepseek™",
+                text = "撰稿 / 开发：@Boziwan",
                 fontSize = 12.sp,
                 color = DragonCatBlue.TextSecondary,
                 textAlign = TextAlign.Center
