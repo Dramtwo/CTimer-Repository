@@ -180,8 +180,8 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
         isBgReady,
         customBitmap,
         vm.glassMode,
-        vm.glassBlur,
-        vm.bgBlur,
+        vm.effectiveGlassBlur,
+        vm.effectiveBgBlur,
         screenWpx,
         screenHpx
     ) {
@@ -195,8 +195,8 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
         value = buildGlassBackdrop(
             context = appCtx,
             custom = customBitmap,
-            blurDp = if (vm.glassMode == com.ctimer2.ui.theme.GlassMode.SOLID) 0f else vm.glassBlur,
-            bgBlurDp = if (vm.glassMode == com.ctimer2.ui.theme.GlassMode.SOLID) 0f else vm.bgBlur,
+            blurDp = if (vm.glassMode == com.ctimer2.ui.theme.GlassMode.SOLID) 0f else vm.effectiveGlassBlur,
+            bgBlurDp = if (vm.glassMode == com.ctimer2.ui.theme.GlassMode.SOLID) 0f else vm.effectiveBgBlur,
             screenWpx = screenWpx,
             screenHpx = screenHpx,
             density = densityScale,
@@ -344,7 +344,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                 .onGloballyPositioned { if (it.size.width > 0) rootSize = it.size }
         ) {
         // 底层：自定义背景图或内置默认背景图（默认保持清晰）
-        AppBackground(customBitmap, vm.bgBlur)
+        AppBackground(customBitmap, vm.effectiveBgBlur)
 
         // 云端上传提示（底部浮出的小玻璃条：从下方滑入 + 淡入 + 轻微放大，慢慢「凝成玻璃」）
         AnimatedVisibility(
@@ -397,7 +397,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                 val slideSpec = tween<IntOffset>(dur, easing = FastOutSlowInEasing)
                 val fadeSpec = tween<Float>(dur - 40, easing = FastOutSlowInEasing)
                 val scaleSpec = tween<Float>(dur, easing = FastOutSlowInEasing)
-                if (perf == com.ctimer2.ui.theme.PerfMode.LOW) {
+                if (perf == com.ctimer2.ui.theme.PerfMode.LOW || !vm.animationsEnabled) {
                     fadeIn(fadeSpec) togetherWith fadeOut(fadeSpec)
                 } else {
                 // 新页面从右侧推近（滑入 + 淡入 + 0.94→1 放大），旧页面向左淡出并轻微缩小

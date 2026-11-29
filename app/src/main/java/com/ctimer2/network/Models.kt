@@ -1,5 +1,6 @@
 package com.ctimer2.network
 
+import androidx.compose.runtime.Immutable
 import com.google.gson.annotations.SerializedName
 
 /** GitHub Issue（排行榜一条记录） */
@@ -55,6 +56,7 @@ data class GraphQLError(
 )
 
 /** 从 Issue 解析出来的成绩记录 */
+@Immutable
 data class RemoteScore(
     val issueNumber: Int,
     val user: String? = null,

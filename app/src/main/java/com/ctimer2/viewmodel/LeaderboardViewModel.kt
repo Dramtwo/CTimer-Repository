@@ -3,14 +3,27 @@ package com.ctimer2.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ctimer2.network.GitHubRepository
+import com.ctimer2.network.NetworkErrors
 import com.ctimer2.network.RemoteScore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
+import java.io.IOException
+
+/** 用户下拉框里的一项：用户名 + 该用户上传的条数 */
+data class LeaderboardUserStat(
+    val name: String,
+    val count: Int
+)
 
 data class LeaderboardUiState(
     val scores: List<RemoteScore> = emptyList(),
@@ -22,26 +35,44 @@ data class LeaderboardUiState(
     val selectedUser: String? = null,
     val message: String? = null,
     val error: String? = null
-) {
-    /** 云端全量成绩里出现过的用户名，供右上角下拉选择 */
-    val availableUsers: List<String>
-        get() = scores.mapNotNull { it.user?.takeIf { u -> u.isNotBlank() } }
-            .distinct()
-            .sorted()
-
-    /** 按当前选择过滤后要显示的列表 */
-    val visibleScores: List<RemoteScore>
-        get() = selectedUser?.let { u -> scores.filter { it.user.equals(u, ignoreCase = true) } }
-            ?: scores
-}
+)
 
 /**
  * 云端排行榜状态机：拉取 / 上传都走协程，结果用 StateFlow 推给 UI。
+ *
+ * 过滤与统计不再放在 Composable 里（那样每次重组都会重新 filter 一遍），
+ * 而是由 [_state] 派生出两个 StateFlow，只在真正变化时才发射新值：
+ * - [visibleScores]：当前选中用户下的成绩列表
+ * - [userStats]：所有用户 + 各自条数（给下拉框用）
+ * 这样 UI 侧只订阅结果，重组时不再做任何集合运算。
  */
 class LeaderboardViewModel : ViewModel() {
 
     private val _state = MutableStateFlow(LeaderboardUiState())
     val state: StateFlow<LeaderboardUiState> = _state.asStateFlow()
+
+    /** 按当前选择过滤后要显示的列表（缓存结果，selectedUser 变化才重算） */
+    val visibleScores: StateFlow<List<RemoteScore>> = _state
+        .map { st ->
+            val u = st.selectedUser
+            if (u == null) st.scores
+            else st.scores.filter { it.user.equals(u, ignoreCase = true) }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    /** 云端全量成绩里出现过的用户名与条数（按名字排序，缓存结果） */
+    val userStats: StateFlow<List<LeaderboardUserStat>> = _state
+        .map { st ->
+            st.scores.asSequence()
+                .mapNotNull { s -> s.user?.takeIf { it.isNotBlank() } }
+                .groupingBy { it }
+                .eachCount()
+                .map { (name, count) -> LeaderboardUserStat(name, count) }
+                .sortedBy { it.name.lowercase() }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /**
      * 从 GitHub Issues 拉取**全部**成绩并按成绩升序排列。
@@ -51,29 +82,34 @@ class LeaderboardViewModel : ViewModel() {
     fun refresh() {
         _state.update { it.copy(loading = true, error = null) }
         viewModelScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) { GitHubRepository.fetchScores(null) }
-            }
-            result.fold(
-                onSuccess = { list ->
-                    _state.update {
-                        it.copy(
-                            scores = list.sortedBy { s -> s.timeMs },
-                            loading = false,
-                            error = null,
-                            message = if (list.isEmpty()) "云端暂无成绩" else null
-                        )
-                    }
-                },
-                onFailure = { e ->
-                    _state.update {
-                        it.copy(
-                            loading = false,
-                            error = "拉取失败：${e.message ?: "网络异常"}"
-                        )
-                    }
+            try {
+                val list = withContext(Dispatchers.IO) { GitHubRepository.fetchScores(null) }
+                _state.update {
+                    it.copy(
+                        scores = list.sortedBy { s -> s.timeMs },
+                        loading = false,
+                        error = null,
+                        message = if (list.isEmpty()) "云端暂无成绩" else null
+                    )
                 }
-            )
+            } catch (e: IOException) {
+                // 断网 / 超时 / DNS / TLS：让用户先查网络
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        error = "网络连接失败：${e.localizedMessage ?: "请检查网络后重试"}"
+                    )
+                }
+            } catch (e: HttpException) {
+                // 服务端明确拒绝：按状态码给精准提示
+                _state.update {
+                    it.copy(loading = false, error = describeHttp(e))
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(loading = false, error = "拉取失败：${NetworkErrors.message(e)}")
+                }
+            }
         }
     }
 
@@ -89,13 +125,13 @@ class LeaderboardViewModel : ViewModel() {
         _state.update { it.copy(uploading = true, error = null, message = null) }
         viewModelScope.launch {
             val err = withContext(Dispatchers.IO) {
-                GitHubRepository.uploadScoreWithRetry(name, ms, System.currentTimeMillis(), userName)
+                GitHubRepository.uploadScoreError(name, ms, System.currentTimeMillis(), userName)
             }
             if (err == null) {
                 _state.update { it.copy(uploading = false, message = "已上传") }
                 refresh()
             } else {
-                _state.update { it.copy(uploading = false, error = "上传失败：$err") }
+                _state.update { it.copy(uploading = false, error = "上传失败：${describeUpload(err)}") }
             }
         }
     }
@@ -142,5 +178,29 @@ class LeaderboardViewModel : ViewModel() {
 
     fun clearMessage() {
         _state.update { it.copy(message = null, error = null) }
+    }
+
+    /** HTTP 状态码 → 精准文案 */
+    private fun describeHttp(e: HttpException): String {
+        val remaining = e.response()?.headers()?.get("X-RateLimit-Remaining")?.toIntOrNull()
+        return when (e.code()) {
+            401 -> "Token 已过期或无效（401），请更新凭证后重试"
+            403 -> if (remaining != null && remaining <= 0) {
+                "请求过于频繁，已触发 GitHub 限流（403），请稍后再试"
+            } else {
+                "权限不足（403）：Token 缺少 Issues 读写权限"
+            }
+            404 -> "仓库不存在（404）"
+            429 -> "请求过于频繁（429），请稍后再试"
+            in 500..599 -> "GitHub 服务异常（${e.code()}），稍后再试"
+            else -> "请求失败（HTTP ${e.code()}）"
+        }
+    }
+
+    /** 上传失败：IOException 归为网络问题，HttpException 按状态码细分 */
+    private fun describeUpload(t: Throwable): String = when (t) {
+        is IOException -> "网络连接失败，请检查网络后重试"
+        is HttpException -> describeHttp(t)
+        else -> NetworkErrors.message(t)
     }
 }

@@ -13,6 +13,13 @@ val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }
 
+// 云端成绩仓库 Token 从 local.properties 读取（local.properties 在 .gitignore 里，不会进仓库）
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val githubToken: String = localProps.getProperty("github.token") ?: ""
+
 android {
     namespace = "com.ctimer2"
     compileSdk = 36
@@ -24,8 +31,11 @@ android {
         // 这样在 Android 15/16 内核的容器里不会强制 edge-to-edge、16KB page 等新行为，
         // 老容器（Android 12/13）也不会因为 targetSdk 过高被判为不兼容。
         targetSdk = 34
-        versionCode = 31
-        versionName = "2.10.0"
+        versionCode = 32
+        versionName = "2.11.0"
+
+        // Token 不再硬编码进源码：构建时从 local.properties 注入 BuildConfig.GITHUB_TOKEN
+        buildConfigField("String", "GITHUB_TOKEN", "\"$githubToken\"")
     }
 
     signingConfigs {
@@ -60,7 +70,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {

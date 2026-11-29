@@ -288,6 +288,7 @@ aapt dump badging app-debug.apk | grep -E "^package|application-label:"
 | **2.8.0** | **移除公式速记；设置页改「上方导航栏（外观/功能/关于）+ 下方内容」双层结构；新增三档性能调节（华丽/中等/低，真实影响模糊、呼吸高光、抬起阴影与切页时长）；关于页署名 Boziwan / Deepseek V4.1Flash** |
 | **2.9.0** | **正式签名（v1+v2+v3，keystore 指纹 bc184f3f）；targetSdk 降到 34 适配鸿蒙卓易通容器；修复云端成绩去重键不匹配导致的重复拉取，并加游客/水位/增量三道判定** |
 | **2.10.0** | **新增首次进入的新用户引导（默认头像 + 用户名 + 创建即同步云端）；新增版本更新日志弹窗（确定 / 下次不再提醒）** |
+| **2.11.0** | **安全加固（移除 SSL 放宽、Token 走 BuildConfig）；分页拉满 + 网络错误细分；排行榜计算下放 ViewModel、RemoteScore @Immutable、低端机自动降级；Room 正规 Migration** |
 
 ---
 

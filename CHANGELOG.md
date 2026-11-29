@@ -4,7 +4,32 @@ CTimer2 的所有版本更新记录。APK 不放进仓库，也不作为 Release
 
 ---
 
-## v2.10.0（当前版本，versionCode 31）
+## v2.11.0（当前版本，versionCode 32）
+
+一次以安全、网络健壮性、渲染性能为主的加固版本，功能不变。
+
+### 安全
+
+- **移除 SSL 放宽**：删掉 `trust-all` 的 `X509TrustManager` 与 `hostnameVerifier`，恢复 OkHttp/Android 默认证书链与主机名校验。之前为了穿透受限网络的证书问题放过校验，等于把整条 HTTPS 通道交给中间人。
+- **Token 不再硬编码**：`RetrofitClient` 改为读 `BuildConfig.GITHUB_TOKEN`，构建时由 `local.properties` 的 `github.token` 注入（`local.properties` 在 `.gitignore` 内）。源码仓库里不再出现 `github_pat_` 明文；Token 为空时拦截器会抛出可读配置错误，而不是发一个空 Bearer 请求。
+
+### 网络
+
+- **分页拉满**：`fetchScores` 改为 `per_page=100` + `page` 循环，直到某页不足 100 条；不再有「最多 5 页 / 500 条」的隐形上限（保留 100 页防御上限）。
+- **错误细分**：新增 `NetworkErrors`，`IOException`（断网 / DNS / 超时 / TLS）与 `HttpException`（401 / 403 限流 / 404 / 429 / 5xx）分别给文案；排行榜的 `refresh()`、`upload()` 用显式 catch 分支处理，不再一句「网络异常」糊过去。
+
+### 性能
+
+- **列表计算下放**：`LeaderboardViewModel` 暴露 `visibleScores`、`userStats` 两个 `StateFlow`（`map + distinctUntilChanged + stateIn` 缓存），去掉 `LeaderboardUiState` 里每次读取都重新 `filter`/`count` 的计算属性；UI 侧再用 `derivedStateOf` 缓存条数。
+- **数据稳定性**：`RemoteScore` 加 `@Immutable`，Compose 可以对列表项启用强跳过，滚动时不因父级重组反复重算。
+- **低端机降级**：启动时读 `ActivityManager.isLowRamDevice`，低端机自动把面板模糊压到 ≤6dp、背景模糊归零、关闭切页位移/缩放动画（只留淡入），并把「华丽」档降到「中等」。
+
+### 工程
+
+- **Room 迁移**：移除 `fallbackToDestructiveMigration()`，新增 `MIGRATION_1_2`（建表 + 补 `sortOrder` 列，带列存在性判断），升级不再整库清空。
+- **版本对齐**：`versionCode 32 / versionName 2.11.0`，README 版本表、CHANGELOG、`util/Changelog.kt` 三处一致。
+
+## v2.10.0（versionCode 31）
 
 这一版是「第一次打开」和「每次更新」的体验补齐。
 

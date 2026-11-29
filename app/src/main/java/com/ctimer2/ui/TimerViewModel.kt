@@ -494,6 +494,27 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     var perfMode by mutableStateOf(PerfMode.BALANCED)
         private set
 
+    /**
+     * 低端机判定（ActivityManager.isLowRamDevice）。
+     * 天玑 6300 + 4GB 这类设备跑全屏 blur 会明显掉帧，自动降级：
+     * 模糊半径减半、默认档位降到「中等」、关掉切页的空间位移动画（只留淡入）。
+     * 用户之后手动改性能档位仍然有效，这里只在启动时兜底。
+     */
+    var lowRamDevice by mutableStateOf(false)
+        private set
+
+    /** 实际参与渲染的面板模糊：低端机限到 6dp 以内 */
+    val effectiveGlassBlur: Float
+        get() = if (lowRamDevice) glassBlur.coerceAtMost(6f) else glassBlur
+
+    /** 实际参与渲染的背景模糊：低端机直接关掉（0dp） */
+    val effectiveBgBlur: Float
+        get() = if (lowRamDevice) 0f else bgBlur
+
+    /** 低端机不再做整页位移/缩放，只做淡入淡出 */
+    val animationsEnabled: Boolean
+        get() = !lowRamDevice
+
     fun applyPerfMode(mode: PerfMode) {
         perfMode = mode
         viewModelScope.launch { dataStore.setPerfMode(mode.name) }
@@ -529,10 +550,10 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         get() {
             // 低性能档位直接用实色，彻底免掉取景与模糊
             if (perfMode == PerfMode.LOW) return GlassStyle(GlassMode.SOLID, 0f, 1f)
-            val scale = if (perfMode == PerfMode.BALANCED) 0.7f else 1f
+            val scale = if (perfMode == PerfMode.BALANCED || lowRamDevice) 0.7f else 1f
             return when (glassMode) {
-                GlassMode.FRIT -> GlassStyle(GlassMode.FRIT, glassBlur * scale, 0.34f)
-                GlassMode.MICA -> GlassStyle(GlassMode.MICA, glassBlur * 0.35f * scale, 0.50f)
+                GlassMode.FRIT -> GlassStyle(GlassMode.FRIT, effectiveGlassBlur * scale, 0.34f)
+                GlassMode.MICA -> GlassStyle(GlassMode.MICA, effectiveGlassBlur * 0.35f * scale, 0.50f)
                 GlassMode.SOLID -> GlassStyle(GlassMode.SOLID, 0f, 1f)
             }
         }
@@ -723,6 +744,14 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             val pm = dataStore.perfMode().first()
             perfMode = PerfMode.entries.firstOrNull { it.name == pm } ?: PerfMode.BALANCED
             bgBlur = dataStore.bgBlur().first() ?: 0f
+
+            // 低端机自动降级：自动把「华丽」降成「中等」，模糊半径由 effective* 属性兜底限制
+            lowRamDevice = runCatching {
+                val am = getApplication<Application>()
+                    .getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                am.isLowRamDevice
+            }.getOrDefault(false)
+            if (lowRamDevice && perfMode == PerfMode.LUXE) perfMode = PerfMode.BALANCED
 
             // 恢复用户名（登录态）
             userName = dataStore.userName().first()?.takeIf { it.isNotBlank() }

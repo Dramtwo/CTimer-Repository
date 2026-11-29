@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,11 @@ fun LeaderboardScreen(
     viewModel: LeaderboardViewModel = viewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // 过滤结果与用户统计已在 ViewModel 里缓存成 StateFlow，这里只订阅，重组时不做集合运算
+    val visibleScores by viewModel.visibleScores.collectAsStateWithLifecycle()
+    val userStats by viewModel.userStats.collectAsStateWithLifecycle()
+    // 条数用 derivedStateOf 再包一层，列表对象不变时连 recomposition 的读取都省掉
+    val visibleCount by remember { derivedStateOf { visibleScores.size } }
 
     var timeInput by remember { mutableStateOf("") }
     var sessionInput by remember { mutableStateOf(defaultSession) }
@@ -142,7 +148,7 @@ fun LeaderboardScreen(
                             append("Dramtwo/CTimer-List · ")
                             val sel = state.selectedUser
                             append(if (sel == null) "所有用户" else "仅看 $sel")
-                            append(" · ${state.visibleScores.size} 条")
+                            append(" · $visibleCount 条")
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = DragonCatBlue.TextSecondary
@@ -179,16 +185,16 @@ fun LeaderboardScreen(
                                 userMenuOpen = false
                             }
                         )
-                        state.availableUsers.forEach { u ->
+                        userStats.forEach { stat ->
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "$u（${state.scores.count { it.user.equals(u, true) }}）",
+                                        "${stat.name}（${stat.count}）",
                                         fontSize = 13.sp
                                     )
                                 },
                                 onClick = {
-                                    viewModel.selectUser(u)
+                                    viewModel.selectUser(stat.name)
                                     userMenuOpen = false
                                 }
                             )
@@ -282,11 +288,11 @@ fun LeaderboardScreen(
 
             // ---- 双列成绩卡片 ----
             Box(Modifier.weight(1f)) {
-                if (state.loading && state.visibleScores.isEmpty()) {
+                if (state.loading && visibleScores.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = DragonCatBlue.PrimaryBlue)
                     }
-                } else if (state.visibleScores.isEmpty()) {
+                } else if (visibleScores.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             if (state.loading) "正在拉取…"
@@ -304,7 +310,7 @@ fun LeaderboardScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(
-                            items = state.visibleScores,
+                            items = visibleScores,
                             key = { _, s -> s.key }
                         ) { index, score ->
                             ScoreGridCard(

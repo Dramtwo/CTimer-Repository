@@ -17,6 +17,20 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            versionCode = 32,
+            versionName = "2.11.0",
+            title = "安全加固 & 渲染优化",
+            items = listOf(
+                "移除 SSL 放宽校验，恢复系统默认证书校验",
+                "Token 改由 local.properties 注入 BuildConfig，源码不再保存明文",
+                "云端成绩分页拉满（per_page=100 循环翻页），不再受 500 条上限",
+                "网络错误细分：断网 / 超时 / 401 / 403 限流分别提示",
+                "排行榜过滤与用户统计移到 ViewModel 缓存，滚动重组更省",
+                "低端机自动降模糊半径、关位移动效（天玑 6300 一类机型）",
+                "Room 改为正规 Migration，不再整库清空"
+            )
+        ),
+        Entry(
             versionCode = 31,
             versionName = "2.10.0",
             title = "新用户引导 & 更新日志",

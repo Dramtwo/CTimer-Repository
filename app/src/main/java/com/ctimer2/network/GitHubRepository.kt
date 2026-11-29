@@ -6,21 +6,26 @@ package com.ctimer2.network
  */
 object GitHubRepository {
 
+    private const val PAGE_SIZE = 100
+    private const val MAX_PAGES = 100
+
     private val api get() = RetrofitClient.api
 
     /**
-     * 拉取云端成绩（自动翻页，最多 5 页 = 500 条）。
+     * 拉取云端成绩：按 page 逐页循环，per_page=100，直到某一页不足 100 条（= 最后一页）。
      * 只拉 open 状态的 Issue：被关闭（兜底删除）的成绩就不会再出现在榜单里。
      * @param filterUser 非空时只返回这个用户名上传的成绩；为空则返回全部
      */
     suspend fun fetchScores(filterUser: String? = null, sinceIso: String? = null): List<RemoteScore> {
         val all = mutableListOf<RemoteScore>()
         var page = 1
-        while (page <= 5) {
+        // 防御性上限：100 页 = 10000 条，正常仓库远达不到，避免接口异常返回满页时死循环
+        while (page <= MAX_PAGES) {
             val issues = api.listIssues(
                 owner = GITHUB_OWNER,
                 repo = GITHUB_REPO,
                 state = "open",
+                perPage = PAGE_SIZE,
                 page = page,
                 since = sinceIso
             )
@@ -37,7 +42,8 @@ object GitHubRepository {
                 )
                 if (parsed != null) all += parsed
             }
-            if (issues.size < 100) break
+            // 不足一页说明已经到底；满页则继续拉下一页
+            if (issues.size < PAGE_SIZE) break
             page++
         }
         val distinct = all.distinctBy { it.key }
@@ -58,23 +64,36 @@ object GitHubRepository {
         )
     }
 
+    /**
+     * 带重试的上传，返回最后一次失败的异常（null = 成功）。
+     * 返回 Throwable 而不是字符串，让 ViewModel 能区分 IOException / HttpException 再给提示。
+     */
+    suspend fun uploadScoreError(
+        session: String,
+        timeMs: Long,
+        timestamp: Long,
+        user: String? = null
+    ): Throwable? {
+        var last: Throwable? = null
+        repeat(3) { attempt ->
+            val result = runCatching { uploadScore(session, timeMs, timestamp, user) }
+            if (result.isSuccess) return null
+            last = result.exceptionOrNull()
+            if (attempt < 2) kotlinx.coroutines.delay(1000L * (attempt + 1))
+        }
+        return last
+    }
+
     /** 带重试的上传：最多 3 次，间隔 1s / 2s；返回最后一次的异常信息（null 表示成功） */
     suspend fun uploadScoreWithRetry(
         session: String,
         timeMs: Long,
         timestamp: Long,
         user: String? = null
-    ): String? {
-        var lastMessage: String? = null
-        repeat(3) { attempt ->
-            val result = runCatching { uploadScore(session, timeMs, timestamp, user) }
-            if (result.isSuccess) return null
-            val t = result.exceptionOrNull()
-            lastMessage = describe(t)
-            if (attempt < 2) kotlinx.coroutines.delay(1000L * (attempt + 1))
-        }
-        return lastMessage
-    }
+    ): String? = uploadScoreError(session, timeMs, timestamp, user)?.let { describe(it) }
+
+    /** 把异常翻译成人能看懂的一句话（统一走 [NetworkErrors] 的分类） */
+    fun describe(t: Throwable?): String = NetworkErrors.message(t)
 
     /**
      * 彻底删除云端一条成绩。
@@ -150,29 +169,5 @@ object GitHubRepository {
             if (attempt < 2) kotlinx.coroutines.delay(1000L * (attempt + 1))
         }
         return lastMessage
-    }
-
-    /** 把异常翻译成人能看懂的一句话 */
-    fun describe(t: Throwable?): String {
-        if (t == null) return "未知错误"
-        val http = t as? retrofit2.HttpException
-        if (http != null) {
-            return when (http.code()) {
-                401 -> "Token 无效或已过期（401）"
-                403 -> "Token 权限不足，需 Issues 读写（403）"
-                404 -> "仓库或资源不存在（404）"
-                410 -> "该成绩已不存在（410）"
-                422 -> "数据被拒绝，标签可能不存在（422）"
-                429 -> "请求过于频繁，稍后再试（429）"
-                else -> "HTTP ${http.code()}"
-            }
-        }
-        val msg = t.message ?: return t::class.java.simpleName
-        return when {
-            msg.contains("timeout", true) -> "连接超时"
-            msg.contains("Unable to resolve host", true) -> "无法解析域名（网络不可用）"
-            msg.contains("SSL", true) || msg.contains("certificate", true) -> "SSL 握手失败"
-            else -> msg
-        }
     }
 }
