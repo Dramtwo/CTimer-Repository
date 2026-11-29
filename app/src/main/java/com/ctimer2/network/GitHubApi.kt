@@ -22,7 +22,9 @@ interface GitHubApi {
         @Query("per_page") perPage: Int = 100,
         @Query("page") page: Int = 1,
         @Query("sort") sort: String = "created",
-        @Query("direction") direction: String = "desc"
+        @Query("direction") direction: String = "desc",
+        /** 只返回这个时间点之后有更新的 Issue（增量同步用，ISO8601） */
+        @Query("since") since: String? = null
     ): List<IssueDto>
 
     /** 新建一条成绩 Issue */

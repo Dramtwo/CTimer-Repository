@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+}
+
+// 签名配置从 keystore.properties 读取（该文件与 jks 都在 .gitignore 里，不会进源码仓库）
+val keystorePropsFile = rootProject.file("keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }
 
 android {
@@ -12,17 +20,39 @@ android {
     defaultConfig {
         applicationId = "com.ctimer2"
         minSdk = 26
-        targetSdk = 36
-        versionCode = 29
-        versionName = "2.8.0"
+        // 卓易通 / 旧版鸿蒙容器的兼容取舍：compileSdk 保持 36，targetSdk 降到 34。
+        // 这样在 Android 15/16 内核的容器里不会强制 edge-to-edge、16KB page 等新行为，
+        // 老容器（Android 12/13）也不会因为 targetSdk 过高被判为不兼容。
+        targetSdk = 34
+        versionCode = 30
+        versionName = "2.9.0"
+    }
+
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "keystore/ctimer2-release.jks"))
+            storePassword = keystoreProps.getProperty("storePassword")
+            keyAlias = keystoreProps.getProperty("keyAlias")
+            keyPassword = keystoreProps.getProperty("keyPassword")
+            // 三套方案全开：v1 让只校验 JAR 签名的第三方安装器（含部分卓易通/厂商安装器）不报「无效安装包」，
+            // v2/v3 供 Android 7+ 校验；v4 关闭，避免缺少 .idsig 时被个别安装器当成错误。
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-        debug { isMinifyEnabled = false }
+        debug {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
+        }
     }
 
     compileOptions {

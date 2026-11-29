@@ -13,7 +13,7 @@ object GitHubRepository {
      * 只拉 open 状态的 Issue：被关闭（兜底删除）的成绩就不会再出现在榜单里。
      * @param filterUser 非空时只返回这个用户名上传的成绩；为空则返回全部
      */
-    suspend fun fetchScores(filterUser: String? = null): List<RemoteScore> {
+    suspend fun fetchScores(filterUser: String? = null, sinceIso: String? = null): List<RemoteScore> {
         val all = mutableListOf<RemoteScore>()
         var page = 1
         while (page <= 5) {
@@ -21,7 +21,8 @@ object GitHubRepository {
                 owner = GITHUB_OWNER,
                 repo = GITHUB_REPO,
                 state = "open",
-                page = page
+                page = page,
+                since = sinceIso
             )
             if (issues.isEmpty()) break
             issues.forEach { issue ->

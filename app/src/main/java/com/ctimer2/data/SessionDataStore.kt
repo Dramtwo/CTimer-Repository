@@ -89,6 +89,10 @@ class SessionDataStore(private val context: Context) {
     private val KEY_USER_NAME = stringPreferencesKey("user_name")
     private val KEY_PERF_MODE = stringPreferencesKey("perf_mode")
 
+    // ---- 云端同步水位：避免每次启动都重复拉取同一批成绩 ----
+    private val KEY_LAST_SYNC_USER = stringPreferencesKey("last_sync_user")
+    private val KEY_LAST_SYNC_AT = longPreferencesKey("last_sync_at")
+
     /** 云端用户名（只要用户名，不需要密码） */
     fun userName(): Flow<String?> = context.dataStore.data.map { it[KEY_USER_NAME] }
 
@@ -105,6 +109,24 @@ class SessionDataStore(private val context: Context) {
     fun bgBlur(): Flow<Float?> = context.dataStore.data.map { it[KEY_BG_BLUR] }
 
     fun perfMode(): Flow<String?> = context.dataStore.data.map { it[KEY_PERF_MODE] }
+
+    fun lastSyncUser(): Flow<String?> = context.dataStore.data.map { it[KEY_LAST_SYNC_USER] }
+
+    fun lastSyncAt(): Flow<Long?> = context.dataStore.data.map { it[KEY_LAST_SYNC_AT] }
+
+    suspend fun setSyncWatermark(user: String, at: Long) {
+        context.dataStore.edit {
+            it[KEY_LAST_SYNC_USER] = user
+            it[KEY_LAST_SYNC_AT] = at
+        }
+    }
+
+    suspend fun clearSyncWatermark() {
+        context.dataStore.edit {
+            it.remove(KEY_LAST_SYNC_USER)
+            it.remove(KEY_LAST_SYNC_AT)
+        }
+    }
 
     suspend fun setPerfMode(name: String) {
         context.dataStore.edit { it[KEY_PERF_MODE] = name }

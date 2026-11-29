@@ -199,8 +199,9 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             dataStore.setUserName(clean)
             showHint("已登录：$clean")
         }
-        // 切换用户后重新按新用户拉一次自己的成绩
-        syncFromCloud(silent = false)
+        // 切换用户后重新按新用户拉一次自己的成绩（强制，绕过水位）
+        viewModelScope.launch { dataStore.clearSyncWatermark() }
+        syncFromCloud(silent = false, force = true)
     }
 
     fun logout() {
@@ -227,28 +228,69 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     val currentSessionName: String
         get() = sessions.firstOrNull { it.id == currentSessionId }?.name ?: "默认列表"
 
+    /** 同一用户在这个时间窗内重复启动，不再请求云端（省流量，也避免「每次打开都在拉」的观感） */
+    private val syncThrottleMs = 15 * 60 * 1000L
+
     /**
-     * 从 GitHub 云端拉回全部成绩，补进本地。
-     * 去重键 = 列表名 + 时间戳 + 成绩毫秒，因此重复启动不会造出重复记录。
+     * 从 GitHub 云端拉回成绩，补进本地。
+     *
+     * 三重判定（针对「游客成绩 + 登录已有用户后每次启动都重复拉取」的问题）：
+     * 1. **游客判定**：没有登录名时完全不碰云端。游客数据是纯本地的，
+     *    以前游客态会用 `fetchScores(null)` 把**所有人的成绩**拉进本机，既污染本地列表，
+     *    又导致之后每次登录都重复比对、重复拉取。
+     * 2. **水位判定**：记录「上次同步的账号 + 时间」，同一账号 15 分钟内再次启动直接跳过请求；
+     *    换账号或超过窗口才真正访问网络。
+     * 3. **增量判定**：真正请求时带 `since`（上次同步时间往前推 5 分钟），只拉这之后有更新的 Issue，
+     *    而不是每次都把仓库里所有成绩翻一遍。
+     *
+     * @param force 登录/切换账号时用，绕过水位判定立刻同步一次
      */
-    fun syncFromCloud(silent: Boolean = false) {
+    fun syncFromCloud(silent: Boolean = false, force: Boolean = false) {
         if (cloudSyncing) return
+        val me = userName
+        if (me.isNullOrBlank()) {
+            // 游客：只玩本地，绝不自动拉取云端
+            if (!silent) cloudStatus = "未登录，仅使用本地成绩"
+            return
+        }
         cloudSyncing = true
         viewModelScope.launch {
+            val lastUser = dataStore.lastSyncUser().first()
+            val lastAt = dataStore.lastSyncAt().first() ?: 0L
+            val now = System.currentTimeMillis()
+            if (!force && lastUser.equals(me, ignoreCase = true) &&
+                now - lastAt in 0 until syncThrottleMs
+            ) {
+                // 刚同步过，直接收工
+                cloudSyncing = false
+                if (!silent) cloudStatus = "云端已是最新"
+                return@launch
+            }
+            // 增量窗口：上次同步时间再往前 5 分钟，容忍时钟偏差与并发提交
+            val sinceIso = if (lastUser.equals(me, ignoreCase = true) && lastAt > 0) {
+                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                    .format(java.util.Date(lastAt - 5 * 60 * 1000L))
+            } else null
+
             val remote = withContext(Dispatchers.IO) {
-                runCatching { GitHubRepository.fetchScores(userName) }.getOrNull()
+                runCatching { GitHubRepository.fetchScores(me, sinceIso) }.getOrNull()
             }
             cloudSyncing = false
             if (remote == null) {
                 if (!silent) cloudStatus = "云端连接失败"
                 return@launch
             }
+            // 成功即记水位（即使这次没拉到新数据，也算「已检查过」）
+            dataStore.setSyncWatermark(me, now)
             if (remote.isEmpty()) {
-                if (!silent) cloudStatus = "云端暂无成绩"
+                if (!silent) cloudStatus = "云端暂无新成绩"
                 return@launch
             }
 
-            // 现有成绩的指纹集合，用于去重
+            // 现有成绩的指纹集合。注意：远端 key 里带用户名前缀，本地没有，
+            // 所以这里统一用「列表名|时间戳|毫秒」比较 —— 以前直接拿 rs.key 去比导致永远对不上，
+            // 每次启动都会把同一批云端成绩重新插一遍，这才是「重复拉取」的真凶。
             val existingKeys = mutableSetOf<String>()
             val nameOf = sessions.associate { it.id to it.name }
             solveDao.getAll().forEach { r ->
@@ -258,7 +300,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
             var added = 0
             remote.forEach { rs ->
-                if (rs.key in existingKeys) return@forEach
+                if ("${rs.session}|${rs.timestamp}|${rs.timeMs}" in existingKeys) return@forEach
                 val sessionName = rs.session.ifBlank { "云端成绩" }
                 var target = sessionDao.getAll().firstOrNull { it.name == sessionName }
                 if (target == null) {
@@ -280,7 +322,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                         timestamp = if (rs.timestamp > 0) rs.timestamp else System.currentTimeMillis()
                     )
                 )
-                existingKeys += rs.key
+                existingKeys += "${rs.session}|${rs.timestamp}|${rs.timeMs}"
                 added++
             }
 
