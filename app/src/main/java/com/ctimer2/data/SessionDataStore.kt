@@ -1,6 +1,7 @@
 package com.ctimer2.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -126,6 +127,32 @@ class SessionDataStore(private val context: Context) {
             it.remove(KEY_LAST_SYNC_USER)
             it.remove(KEY_LAST_SYNC_AT)
         }
+    }
+
+    // ---- 新用户引导 / 更新日志 ----
+    private val KEY_ONBOARDED = booleanPreferencesKey("onboarded")
+    private val KEY_SEEN_VERSION_CODE = longPreferencesKey("seen_version_code")
+    private val KEY_CHANGELOG_MUTED = booleanPreferencesKey("changelog_muted")
+
+    /** 是否已经完成过引导（老用户升级上来时不会强弹引导） */
+    fun onboarded(): Flow<Boolean> = context.dataStore.data.map { it[KEY_ONBOARDED] == true }
+
+    suspend fun setOnboarded(value: Boolean = true) {
+        context.dataStore.edit { it[KEY_ONBOARDED] = value }
+    }
+
+    /** 上次看过更新日志的 versionCode，0 表示从没记录过（首次安装） */
+    fun seenVersionCode(): Flow<Long> = context.dataStore.data.map { it[KEY_SEEN_VERSION_CODE] ?: 0L }
+
+    suspend fun setSeenVersionCode(code: Long) {
+        context.dataStore.edit { it[KEY_SEEN_VERSION_CODE] = code }
+    }
+
+    /** 勾了「下次不再提醒」后，永久不再弹更新日志 */
+    fun changelogMuted(): Flow<Boolean> = context.dataStore.data.map { it[KEY_CHANGELOG_MUTED] == true }
+
+    suspend fun setChangelogMuted(value: Boolean) {
+        context.dataStore.edit { it[KEY_CHANGELOG_MUTED] = value }
     }
 
     suspend fun setPerfMode(name: String) {

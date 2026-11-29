@@ -24,8 +24,8 @@ android {
         // 这样在 Android 15/16 内核的容器里不会强制 edge-to-edge、16KB page 等新行为，
         // 老容器（Android 12/13）也不会因为 targetSdk 过高被判为不兼容。
         targetSdk = 34
-        versionCode = 30
-        versionName = "2.9.0"
+        versionCode = 31
+        versionName = "2.10.0"
     }
 
     signingConfigs {

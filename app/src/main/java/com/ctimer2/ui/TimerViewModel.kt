@@ -187,6 +187,48 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         leaderboardPageOpen = false
     }
 
+    // ---- 新用户引导 / 更新日志 ----
+    /** 第一次进入 App（且还没有用户名）时为 true，显示引导卡片 */
+    var onboardingVisible by mutableStateOf(false)
+        private set
+
+    /** 更新日志弹窗是否显示 */
+    var changelogOpen by mutableStateOf(false)
+        private set
+
+    /** 本次要展示的更新日志条目（null 表示没有内容可展示） */
+    var changelogEntry by mutableStateOf<com.ctimer2.util.Changelog.Entry?>(null)
+        private set
+
+    /** 当前安装包的 versionCode，用于「更新后弹一次」的判定 */
+    private var currentVersionCode: Int = 0
+
+    /** 引导页：创建用户 → 记下已引导 → 拉一次这个账号的云端成绩 */
+    fun completeOnboarding(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) {
+            showHint("先取个名字吧")
+            return
+        }
+        onboardingVisible = false
+        viewModelScope.launch {
+            dataStore.setOnboarded(true)
+            // 首次创建也记一次水位版本，避免刚引导完又弹「更新日志」
+            dataStore.setSeenVersionCode(currentVersionCode.toLong())
+        }
+        // 复用登录逻辑：写用户名 + 清水位 + 强制同步该用户云端成绩
+        applyUserName(clean)
+    }
+
+    /** 关闭更新日志；[never] = 点了「下次不再提醒」 */
+    fun dismissChangelog(never: Boolean) {
+        changelogOpen = false
+        viewModelScope.launch {
+            dataStore.setSeenVersionCode(currentVersionCode.toLong())
+            if (never) dataStore.setChangelogMuted(true)
+        }
+    }
+
     // ---- 用户系统（只有用户名，无密码） ----
     var userName by mutableStateOf<String?>(null)
         private set
@@ -685,6 +727,35 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             // 恢复用户名（登录态）
             userName = dataStore.userName().first()?.takeIf { it.isNotBlank() }
 
+            // ---- 首次引导 / 更新日志 ----
+            val app = getApplication<Application>()
+            currentVersionCode = runCatching {
+                val info = app.packageManager.getPackageInfo(app.packageName, 0)
+                if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt()
+                else @Suppress("DEPRECATION") info.versionCode
+            }.getOrDefault(0)
+
+            val onboarded = dataStore.onboarded().first()
+            val seenVersion = dataStore.seenVersionCode().first()
+            val muted = dataStore.changelogMuted().first()
+
+            when {
+                // 第一次用：还没有用户名也还没引导过 → 弹引导
+                !onboarded && userName == null -> onboardingVisible = true
+                // 老用户升级上来（有用户名但没标记过引导）→ 静默补标记，不打扰
+                !onboarded && userName != null -> dataStore.setOnboarded(true)
+                // 版本变过（且没被「下次不再提醒」关掉）→ 弹一次本版本更新内容
+                !muted && seenVersion != 0L && seenVersion != currentVersionCode.toLong() -> {
+                    val entry = com.ctimer2.util.Changelog.forVersion(currentVersionCode)
+                    if (entry != null) {
+                        changelogEntry = entry
+                        changelogOpen = true
+                    } else {
+                        dataStore.setSeenVersionCode(currentVersionCode.toLong())
+                    }
+                }
+            }
+
             // 每次启动都从云端拉一次，补齐本机没有的成绩
             syncFromCloud(silent = true)
         }
@@ -738,6 +809,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 按下（触摸 down、鼠标左键 down、空格 ACTION_DOWN） */
     fun onPressStart() {
+        if (onboardingVisible || changelogOpen) return
         if (drawerOpen) return
         if (timerState == TimerState.RUNNING) {
             stopTimer()
@@ -753,6 +825,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 松开（触摸 up、鼠标 up、空格 ACTION_UP） */
     fun onPressEnd() {
+        if (onboardingVisible || changelogOpen) return
         if (drawerOpen) return
         holdJob?.cancel()
         holdJob = null

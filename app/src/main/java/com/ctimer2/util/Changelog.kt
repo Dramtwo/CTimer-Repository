@@ -1,0 +1,52 @@
+package com.ctimer2.util
+
+/**
+ * 版本更新日志。
+ *
+ * 每次发版在 [entries] 顶部加一条（versionCode 必须和 build.gradle.kts 里的一致），
+ * App 启动时用「本地记住的 versionCode」和当前版本比较，不一致就弹一次更新说明。
+ */
+object Changelog {
+
+    data class Entry(
+        val versionCode: Int,
+        val versionName: String,
+        val title: String,
+        val items: List<String>
+    )
+
+    val entries: List<Entry> = listOf(
+        Entry(
+            versionCode = 31,
+            versionName = "2.10.0",
+            title = "新用户引导 & 更新日志",
+            items = listOf(
+                "第一次打开 App 会先引导你创建用户，头像 + 用户名，建完自动同步这个账号的云端成绩",
+                "以后每次更新后进入 App，会弹一次本版本的更新内容，可以「确定」或「下次不再提醒」",
+                "用户名即身份：换账号只拉自己的成绩，游客数据仍留在本机"
+            )
+        ),
+        Entry(
+            versionCode = 30,
+            versionName = "2.9.0",
+            title = "正式签名 & 鸿蒙卓易通适配",
+            items = listOf(
+                "APK 改为 v1 + v2 + v3 三套签名方案，修复部分安装器报「安装包无效」",
+                "targetSdk 降到 34，适配卓易通等鸿蒙安卓容器",
+                "修复云端成绩去重键不匹配导致的重复拉取，新增游客 / 水位 / 增量三道判定"
+            )
+        ),
+        Entry(
+            versionCode = 29,
+            versionName = "2.8.0",
+            title = "设置页重做 & 性能调节",
+            items = listOf(
+                "设置页改为「上方导航（外观 / 功能 / 关于）+ 下方内容」",
+                "新增华丽 / 中等 / 低三档性能调节",
+                "移除公式速记页"
+            )
+        )
+    )
+
+    fun forVersion(versionCode: Int): Entry? = entries.firstOrNull { it.versionCode == versionCode }
+}

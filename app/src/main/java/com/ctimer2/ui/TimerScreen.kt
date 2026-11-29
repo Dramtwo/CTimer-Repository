@@ -584,7 +584,19 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                 onDelete = { vm.deleteSession(it) }
             )
         }
-        
+
+        // ---- 覆盖层：首次引导 / 更新日志（永远在最上层，且吃掉所有手势）----
+        if (vm.onboardingVisible) {
+            OnboardingCard(onCreate = { vm.completeOnboarding(it) })
+        }
+        val entry = vm.changelogEntry
+        if (vm.changelogOpen && entry != null) {
+            ChangelogDialog(
+                entry = entry,
+                onConfirm = { vm.dismissChangelog(never = false) },
+                onMute = { vm.dismissChangelog(never = true) }
+            )
+        }
         }}
     }
 }
