@@ -428,8 +428,12 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         userName = vm.userName,
                         syncing = vm.cloudSyncing,
                         cloudStatus = vm.cloudStatus,
+                        hasToken = vm.hasGithubToken,
+                        hasBuiltInToken = vm.hasBuiltInToken,
                         onLogin = { vm.applyUserName(it) },
                         onLogout = { vm.logout() },
+                        onSaveToken = { vm.saveGithubToken(it) },
+                        onClearToken = { vm.clearGithubToken() },
                         onBack = { vm.closeUserPage() }
                     )
 
@@ -461,6 +465,8 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         },
                         onImport = { launchImport() },
                         onResetCards = { vm.resetCardOffsets() },
+                        versionName = vm.versionName,
+                        onCheckUpdate = { vm.checkForUpdate(manual = true) },
                         onBack = { vm.closeSettingsPage() }
                     )
                 }
@@ -566,6 +572,18 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                 entry = entry,
                 onConfirm = { vm.dismissChangelog(never = false) },
                 onMute = { vm.dismissChangelog(never = true) }
+            )
+        }
+        // 应用内更新：比更新日志更高一层（新版本提示最优先）
+        if (vm.updateDialogOpen && vm.updateState !is UpdateState.Idle) {
+            UpdateDialog(
+                state = vm.updateState,
+                currentVersion = vm.versionName,
+                onDownload = { vm.downloadUpdate() },
+                onInstall = { vm.installUpdate() },
+                onCancelDownload = { vm.cancelUpdateDownload() },
+                onDismiss = { vm.dismissUpdateDialog() },
+                onSkip = { vm.skipThisUpdate() }
             )
         }
         }}

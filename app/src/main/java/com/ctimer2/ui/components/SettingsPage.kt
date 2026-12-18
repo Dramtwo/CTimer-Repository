@@ -75,6 +75,8 @@ fun SettingsPage(
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit,
+    versionName: String,
+    onCheckUpdate: () -> Unit,
     onBack: () -> Unit
 ) {
     var tab by remember { mutableStateOf(SettingsTab.APPEARANCE) }
@@ -183,7 +185,10 @@ fun SettingsPage(
                         onResetCards = onResetCards
                     )
 
-                    SettingsTab.ABOUT -> AboutSection()
+                    SettingsTab.ABOUT -> AboutSection(
+                        versionName = versionName,
+                        onCheckUpdate = onCheckUpdate
+                    )
                 }
 
                 Spacer(Modifier.height(16.dp))
@@ -445,7 +450,10 @@ private fun FeaturesSection(
 // ---------------- 关于 ----------------
 
 @Composable
-private fun AboutSection() {
+private fun AboutSection(
+    versionName: String,
+    onCheckUpdate: () -> Unit
+) {
     SettingsCard {
         Column(
             modifier = Modifier
@@ -484,10 +492,13 @@ private fun AboutSection() {
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "CTimer2 · 魔方计时器",
+                text = "CTimer2 · 魔方计时器 · v${versionName.ifBlank { "—" }}",
                 fontSize = 10.sp,
                 color = DragonCatBlue.TextSecondary
             )
+            Spacer(Modifier.height(14.dp))
+            // 应用内更新入口：手动检查不受 24 小时限频，会立刻给出「已是最新 / 发现新版」
+            PillButton(text = "检查更新", filled = true, onClick = onCheckUpdate)
         }
     }
 }

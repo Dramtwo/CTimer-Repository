@@ -141,6 +141,38 @@ class SessionDataStore(private val context: Context) {
         }
     }
 
+    // ---- 更新日志 / 应用内更新 ----
+    private val KEY_UPDATED_CHECKED_AT = longPreferencesKey("update_checked_at")
+    private val KEY_SKIPPED_UPDATE_CODE = longPreferencesKey("skipped_update_code")
+    private val KEY_GITHUB_TOKEN = stringPreferencesKey("github_token")
+
+    /** 上次检查更新的时间（毫秒），用于自动检查限频：一天最多一次，手动点不受限 */
+    fun lastUpdateCheckAt(): Flow<Long?> = context.dataStore.data.map { it[KEY_UPDATED_CHECKED_AT] }
+
+    suspend fun setLastUpdateCheckAt(at: Long) {
+        context.dataStore.edit { it[KEY_UPDATED_CHECKED_AT] = at }
+    }
+
+    /** 用户点了「跳过这个版本」：这个 versionCode 不再提示，直到出现更高的版本 */
+    fun skippedUpdateCode(): Flow<Long?> = context.dataStore.data.map { it[KEY_SKIPPED_UPDATE_CODE] }
+
+    suspend fun setSkippedUpdateCode(code: Long) {
+        context.dataStore.edit { it[KEY_SKIPPED_UPDATE_CODE] = code }
+    }
+
+    /**
+     * 用户自填的 GitHub Token。
+     * 公开分发的 APK 不带任何凭证，云端功能（上传 / 拉取 / 删除成绩）需要用户自己填一次。
+     */
+    fun githubToken(): Flow<String?> = context.dataStore.data.map { it[KEY_GITHUB_TOKEN] }
+
+    suspend fun setGithubToken(token: String?) {
+        context.dataStore.edit { prefs ->
+            val t = token?.trim().orEmpty()
+            if (t.isEmpty()) prefs.remove(KEY_GITHUB_TOKEN) else prefs[KEY_GITHUB_TOKEN] = t
+        }
+    }
+
     // ---- 新用户引导 / 更新日志 ----
     private val KEY_ONBOARDED = booleanPreferencesKey("onboarded")
     private val KEY_SEEN_VERSION_CODE = longPreferencesKey("seen_version_code")

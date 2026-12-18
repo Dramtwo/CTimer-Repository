@@ -20,6 +20,21 @@ val localProps = Properties().apply {
 }
 val githubToken: String = localProps.getProperty("github.token") ?: ""
 
+/**
+ * 是否把 Token 编进 APK。
+ *
+ * 默认 **不编**：从 2.13.0 起 App 会引导用户在小程序……准确说是在「用户中心 → 云端访问令牌」里
+ * 自己填一次，令牌只存本机 DataStore。这样公开挂在 GitHub Release 上的安装包反编译后拿不到任何凭证
+ * ——之前 `BuildConfig.GITHUB_TOKEN` 是编译进包的，谁下了包谁就有仓库写权限。
+ *
+ * 想打「自用包」时加参数：`./gradlew assembleRelease -PwithToken=true`
+ */
+val injectToken: Boolean = (rootProject.findProperty("withToken")?.toString()
+    ?: localProps.getProperty("inject.token")
+    ?: "false").toBoolean()
+
+val tokenForBuild: String = if (injectToken) githubToken else ""
+
 android {
     namespace = "com.ctimer2"
     compileSdk = 36
@@ -31,12 +46,13 @@ android {
         // 这样在 Android 15/16 内核的容器里不会强制 edge-to-edge、16KB page 等新行为，
         // 老容器（Android 12/13）也不会因为 targetSdk 过高被判为不兼容。
         targetSdk = 34
-        versionCode = 34
-        versionName = "2.12.0"
+        versionCode = 35
+        versionName = "2.13.0"
 
-        // Token 不再硬编码进源码：构建时从 local.properties 注入 BuildConfig.GITHUB_TOKEN
-        // Java 字符串字面量转义，避免 token 里的反斜杠 / 引号把生成的 BuildConfig.java 弄坏
-        val escapedToken = githubToken
+        // 默认不注入 Token：公开分发的包不含任何凭证，云端功能由用户在 App 内填一次。
+        // 自用构建用 `-PwithToken=true` 才把 local.properties 里的 github.token 编进去。
+        // 无论如何都做 Java 字符串字面量转义，避免 token 里的反斜杠 / 引号把生成的 BuildConfig.java 弄坏
+        val escapedToken = tokenForBuild
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
             .replace("\n", "\\n")

@@ -7,8 +7,8 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import java.util.concurrent.TimeUnit
 
-/** GitHub 细粒度 Token：构建时由 local.properties 的 github.token 注入，源码里不保存明文 */
-val GITHUB_TOKEN: String get() = BuildConfig.GITHUB_TOKEN
+/** GitHub 细粒度 Token：优先用用户在 App 里填的（存 DataStore），其次才是构建时注入的（公开构建为空） */
+val GITHUB_TOKEN: String get() = TokenStore.token
 
 const val GITHUB_OWNER = "Dramtwo"
 const val GITHUB_REPO = "CTimer-List"
@@ -21,7 +21,7 @@ object RetrofitClient {
     private val authInterceptor = Interceptor { chain ->
         val token = GITHUB_TOKEN
         if (token.isBlank()) {
-            throw IllegalStateException("未配置 github.token（请在 local.properties 里填写后重新构建）")
+            throw IllegalStateException("尚未填写 GitHub Token：请在「用户中心 → 云端访问令牌」里粘贴一次")
         }
         val request = chain.request().newBuilder()
             .header("Authorization", "Bearer $token")

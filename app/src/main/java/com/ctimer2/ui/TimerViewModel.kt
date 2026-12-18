@@ -794,6 +794,219 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     /** 兼容旧调用名 */
     fun autoBackup() = scheduleBackup()
 
+    // =====================================================================
+    // 应用内更新：查 GitHub Release → 下载 APK → 校验 → 拉起系统安装器
+    // =====================================================================
+
+    /** 当前版本名，关于页展示用 */
+    var versionName by mutableStateOf("")
+        private set
+
+    /** 更新界面状态，见 [UpdateState] */
+    var updateState by mutableStateOf<UpdateState>(UpdateState.Idle)
+        private set
+
+    /** 更新弹窗是否显示（手动检查的「已是最新」也走这里，给用户一个明确反馈） */
+    var updateDialogOpen by mutableStateOf(false)
+        private set
+
+    /** 上次自动检查的时间，24 小时内不重复查（手动点不受限） */
+    private var lastUpdateCheckAt = 0L
+
+    /** 用户跳过过的版本号，比它更高才再提示 */
+    private var skippedUpdateCode = 0L
+
+    private var updateJob: Job? = null
+
+    /** 下载进度回调可能来自 IO 线程，统一切回主线程写 Compose 状态 */
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private companion object {
+        const val AUTO_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L
+    }
+
+    /**
+     * 检查更新。
+     *
+     * @param manual true = 用户点了「检查更新」：即使已是最新 / 刚查过 / 跳过了这个版本也要给出明确反馈；
+     *               false = 启动时自动查：受 24 小时限频、被跳过的版本、以及「已经弹着更新窗」约束，尽量不打扰。
+     */
+    fun checkForUpdate(manual: Boolean = false) {
+        if (updateJob?.isActive == true) return
+        if (!manual) {
+            if (updateDialogOpen) return
+            if (onboardingVisible || changelogOpen) return
+            if (System.currentTimeMillis() - lastUpdateCheckAt < AUTO_UPDATE_INTERVAL_MS) return
+        }
+        updateJob = viewModelScope.launch {
+            if (manual) {
+                updateState = UpdateState.Checking
+                updateDialogOpen = true
+            }
+            val list = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.ctimer2.network.UpdateClient.api.releases(
+                        com.ctimer2.util.AppUpdate.OWNER,
+                        com.ctimer2.util.AppUpdate.REPO
+                    )
+                }.getOrNull()
+            }
+            val now = System.currentTimeMillis()
+            lastUpdateCheckAt = now
+            dataStore.setLastUpdateCheckAt(now)
+
+            if (list == null) {
+                updateState = if (manual) {
+                    UpdateState.Failed(null, "检查更新失败：无法连接 GitHub，请检查网络后重试")
+                } else {
+                    UpdateState.Idle
+                }
+                return@launch
+            }
+
+            val candidate = com.ctimer2.util.AppUpdate.pick(list, currentVersionCode)
+            when {
+                candidate == null ->
+                    updateState = if (manual) UpdateState.UpToDate else UpdateState.Idle
+
+                candidate.versionCode.toLong() <= skippedUpdateCode && !manual ->
+                    updateState = UpdateState.Idle
+
+                else -> {
+                    updateState = UpdateState.Available(candidate)
+                    updateDialogOpen = true
+                }
+            }
+        }
+    }
+
+    /** 关掉更新弹窗（下载中不允许关，避免下了一半状态丢） */
+    fun dismissUpdateDialog() {
+        if (updateState is UpdateState.Downloading) return
+        updateDialogOpen = false
+        if (updateState !is UpdateState.Ready) updateState = UpdateState.Idle
+    }
+
+    /** 「跳过这个版本」：记下来，等有更高的版本再说 */
+    fun skipThisUpdate() {
+        val info = (updateState as? UpdateState.Available)?.info ?: return
+        updateDialogOpen = false
+        updateState = UpdateState.Idle
+        skippedUpdateCode = info.versionCode.toLong()
+        viewModelScope.launch {
+            dataStore.setSkippedUpdateCode(skippedUpdateCode)
+        }
+        showHint("已跳过 v${info.versionName}，有更新版本时再提示")
+    }
+
+    /** 开始下载：进度实时回写，下载完立刻做摘要 + 签名 + 版本校验 */
+    fun downloadUpdate() {
+        val info = when (val s = updateState) {
+            is UpdateState.Available -> s.info
+            is UpdateState.Failed -> s.info
+            is UpdateState.Ready -> return
+            else -> null
+        } ?: return
+        if (updateJob?.isActive == true) return
+
+        updateDialogOpen = true
+        updateJob = viewModelScope.launch {
+            updateState = UpdateState.Downloading(info, 0f)
+            val app = getApplication<Application>()
+            val file = try {
+                withContext(Dispatchers.IO) {
+                    com.ctimer2.util.ApkInstaller.download(app, info) { p ->
+                        mainHandler.post {
+                            val cur = updateState
+                            if (cur is UpdateState.Downloading && cur.info.versionCode == info.versionCode) {
+                                updateState = UpdateState.Downloading(info, p)
+                            }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                updateState = UpdateState.Failed(info, com.ctimer2.network.NetworkErrors.message(t))
+                return@launch
+            }
+
+            // 校验在 IO 线程做（要读整包算 sha256、解包读签名）
+            val verified = withContext(Dispatchers.IO) {
+                runCatching { com.ctimer2.util.ApkInstaller.verify(app, file, info) }
+            }
+            verified.fold(
+                onSuccess = { updateState = UpdateState.Ready(info, file) },
+                onFailure = { updateState = UpdateState.Failed(info, it.message ?: "校验失败") }
+            )
+        }
+    }
+
+    /** 拉起系统安装器；没有「安装未知应用」权限时先引导去授权 */
+    fun installUpdate() {
+        val ready = updateState as? UpdateState.Ready ?: return
+        val app = getApplication<Application>()
+        if (!com.ctimer2.util.ApkInstaller.canInstall(app)) {
+            val opened = com.ctimer2.util.ApkInstaller.openInstallPermissionSettings(app)
+            showHint(
+                if (opened) "请先允许 CTimer2 安装应用，然后回来点「安装」"
+                else "无法打开授权页，请到系统设置里允许 CTimer2 安装应用"
+            )
+            return
+        }
+        if (com.ctimer2.util.ApkInstaller.install(app, ready.file)) {
+            updateDialogOpen = false
+            updateState = UpdateState.Idle
+        } else {
+            updateState = UpdateState.Failed(ready.info, "拉起安装器失败，请重试")
+        }
+    }
+
+    /** 取消下载 */
+    fun cancelUpdateDownload() {
+        updateJob?.cancel()
+        updateJob = null
+        updateState = UpdateState.Idle
+    }
+
+    // =====================================================================
+    // 云端访问令牌：公开分发的 APK 不内置任何凭证，由用户填一次
+    // =====================================================================
+
+    var hasGithubToken by mutableStateOf(false)
+        private set
+
+    /** 构建时是否编进了 Token（自用构建 -PwithToken=true 才有） */
+    val hasBuiltInToken: Boolean get() = com.ctimer2.network.TokenStore.hasBuiltIn
+
+    /**
+     * 保存用户填的 GitHub Token。
+     * 只做粗格式校验（github_pat_ / ghp_ 前缀），真正的有效性在下次请求时由 401 反馈。
+     */
+    fun saveGithubToken(raw: String) {
+        val token = raw.trim()
+        if (!com.ctimer2.network.TokenStore.looksValid(token)) {
+            showHint("Token 格式不对：应以 github_pat_ 或 ghp_ 开头")
+            return
+        }
+        com.ctimer2.network.TokenStore.update(token)
+        hasGithubToken = true
+        viewModelScope.launch {
+            dataStore.setGithubToken(token)
+            showHint("已保存访问令牌")
+            // 令牌变了意味着账号上下文变了：清掉同步水位，重新拉一次
+            dataStore.clearSyncWatermark()
+            if (userName != null) syncFromCloud(silent = false, force = true)
+        }
+    }
+
+    fun clearGithubToken() {
+        com.ctimer2.network.TokenStore.update(null)
+        hasGithubToken = false
+        viewModelScope.launch {
+            dataStore.setGithubToken(null)
+            showHint("已清除访问令牌，云端功能暂停")
+        }
+    }
+
     init {
         viewModelScope.launch {
             // 首次启动（库里没有任何列表）：先看下载目录有没有历史备份（文件读取与解析放 IO 线程）
@@ -850,6 +1063,15 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             // 恢复用户名（登录态）
             userName = dataStore.userName().first()?.takeIf { it.isNotBlank() }
 
+            // 云端凭证：优先用用户自己填的，其次才是编译进包的（公开构建为空）
+            com.ctimer2.network.TokenStore.update(dataStore.githubToken().first())
+            hasGithubToken = com.ctimer2.network.TokenStore.isConfigured
+            versionName = com.ctimer2.util.ApkInstaller.currentVersionName(app)
+
+            // 更新检查的水位：24 小时限频 + 用户跳过的版本
+            lastUpdateCheckAt = dataStore.lastUpdateCheckAt().first() ?: 0L
+            skippedUpdateCode = dataStore.skippedUpdateCode().first() ?: 0L
+
             // ---- 首次引导 / 更新日志 ----
             val app = getApplication<Application>()
             currentVersionCode = runCatching {
@@ -881,6 +1103,13 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
             // 每次启动都从云端拉一次，补齐本机没有的成绩
             syncFromCloud(silent = true)
+
+            // 启动后静默查一次更新：延后几秒避开首帧，引导 / 更新日志弹窗期间自动让位；
+            // 24 小时内只查一次，被跳过的版本不弹。
+            launch {
+                delay(2500)
+                checkForUpdate(manual = false)
+            }
         }
     }
 
@@ -955,7 +1184,8 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     /** 当前是否停在计时主界面：任何功能页 / 抽屉 / 轮盘 / 引导 / 更新日志打开时都不响应开表停表 */
     val isTimerPageActive: Boolean
         get() = !onboardingVisible && !changelogOpen && !drawerOpen && !summaryPageOpen &&
-            !settingsPageOpen && !leaderboardPageOpen && !userPageOpen && !actionMenuOpen
+            !settingsPageOpen && !leaderboardPageOpen && !userPageOpen && !actionMenuOpen &&
+            !updateDialogOpen
 
     /** 按下（触摸 down、鼠标左键 down、空格 ACTION_DOWN） */
     fun onPressStart() {

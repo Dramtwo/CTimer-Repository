@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -37,12 +39,17 @@ fun UserScreen(
     userName: String?,
     syncing: Boolean,
     cloudStatus: String?,
+    hasToken: Boolean,
+    hasBuiltInToken: Boolean,
     onLogin: (String) -> Unit,
     onLogout: () -> Unit,
+    onSaveToken: (String) -> Unit,
+    onClearToken: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var input by remember(userName) { mutableStateOf(userName ?: "") }
+    var tokenInput by remember { mutableStateOf("") }
 
     FrostedGlass(
         modifier = modifier.fillMaxSize(),
@@ -53,6 +60,7 @@ fun UserScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
             // 标题栏
@@ -178,6 +186,75 @@ fun UserScreen(
                 lineHeight = 19.sp,
                 color = DragonCatBlue.TextSecondary
             )
+
+            Spacer(Modifier.height(18.dp))
+
+            // ---- 云端访问令牌 ----
+            // 从 2.13.0 起安装包里不再内置任何 GitHub 凭证（公开分发时反编译也拿不到写权限），
+            // 云端功能需要用户填一次自己的细粒度 Token，只存本机。
+            FrostedGlass(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                tintAlphaShift = 0.04f,
+                backdrop = false
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("云端访问令牌", fontSize = 11.sp, color = DragonCatBlue.TextSecondary)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = when {
+                            hasToken && hasBuiltInToken -> "已内置（这个包自带令牌，无需再填）"
+                            hasToken -> "已配置（只存在本机）"
+                            else -> "未配置：上传 / 拉取成绩需要填一次"
+                        },
+                        fontSize = 13.sp,
+                        color = if (hasToken) DragonCatBlue.TextPrimary else DragonCatBlue.ResultWorse
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        label = { Text("GitHub Token（github_pat_…）", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                onSaveToken(tokenInput)
+                                tokenInput = ""
+                            },
+                            enabled = tokenInput.isNotBlank(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = DragonCatBlue.PrimaryBlue),
+                            modifier = Modifier.weight(1f).height(44.dp)
+                        ) {
+                            Text("保存令牌", color = Color.White, fontSize = 14.sp)
+                        }
+                        if (hasToken && !hasBuiltInToken) {
+                            Button(
+                                onClick = onClearToken,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DragonCatBlue.ResultWorse.copy(alpha = 0.16f)
+                                ),
+                                modifier = Modifier.weight(1f).height(44.dp)
+                            ) {
+                                Text("清除令牌", color = DragonCatBlue.ResultWorse, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "只需目标仓库的 Issues 读写权限。令牌加密存在本机 DataStore，不会上传到任何服务器；" +
+                            "安装包本身不含凭证，换机重装时重新填一次即可。",
+                        fontSize = 10.5.sp,
+                        lineHeight = 15.sp,
+                        color = DragonCatBlue.TextSecondary
+                    )
+                }
+            }
         }
     }
 }

@@ -5,7 +5,7 @@
 
 - **包名**：`com.ctimer2`
 - **应用名**：CTimer2
-- **当前版本**：2.12.0（versionCode 34）
+- **当前版本**：2.13.0（versionCode 35）
 - **最低系统**：Android 8.0（API 26）
 - **目标 / 编译 SDK**：API 36（Android 16）
 - **形态**：横屏锁定、全 Compose UI、无 XML 布局
@@ -297,9 +297,12 @@ aapt dump badging app-debug.apk | grep -E "^package|application-label:"
 
 ## 九、注意事项与已知限制
 
-1. **Token 随包分发**（v2.11.0 起已不再硬编码在源码里，但构建时仍经 `local.properties` 注入 `BuildConfig.GITHUB_TOKEN` 编进 APK）：任何反编译本 APK 的人都能拿到，并拥有该仓库 Issues 的写权限（还能删任何人的成绩）。**仅限自用，不要公开分发。** 自用时请把 Token 权限缩到最小（仅该仓库 Issues 读写）并定期轮换；要公开分发必须换方案（只发源码每人填自己的 Token / GitHub OAuth Device Flow / 自建后端）。
+1. **Token 已外置，APK 可以公开分发**（v2.13.0 起）：默认构建不再把 `github.token` 编进 APK，包体里搜不到任何真实令牌，反编译也拿不到仓库权限。云端功能（上传 / 拉取 / 删成绩）改为在「用户中心 → 云端访问令牌」里填一次自己的细粒度 Token，只存在本机 DataStore，不上传。**代价是换机或重装要重新填一次**；想打自用包可以 `./gradlew assembleRelease -PwithToken=true` 把 Token 编进去（这种包不要公开）。
 2. **SSL 校验为标准模式**：v2.11.0 已移除 SSL 放宽，恢复系统默认证书链与主机名校验。如果所在网络对 `api.github.com` 做了证书替换，请换网络而不是降低校验。
 7. **成绩区间**：上传与解析都只接受 0.10s–1 小时之间的成绩；用户名最长 32 字、列表名最长 40 字，控制字符与 `<>|` 会被净化。
+| **2.13.0** | **应用内更新（查 GitHub Release → 下载 → sha256/签名/版本号三重校验 → 拉起安装器）；Token 外置：APK 默认不再内置任何 GitHub 凭证，改由「用户中心 → 云端访问令牌」填写并存本机；设置页新增「检查更新」；新增 `REQUEST_INSTALL_PACKAGES` + FileProvider**
+9. **应用内更新**：启动后延时 2.5 秒静默检查一次（24 小时限频，引导 / 更新日志弹窗期间自动让位），设置 → 关于 → 检查更新可手动查。下载后依次校验 Release 的 `sha256` 摘要、安装包签名（必须与当前版本一致）、versionCode（必须更高），任一不过就删包并提示。Android 8.0+ 首次安装会请求「安装未知应用」授权。
+10. **更新源是公开仓库的 Release**：`Dramtwo/CTimer-Repository` 的正式 Release，附件名需含 `.apk`，正文需有一行 `versionCode=NN`（tag 名只作展示用版本号），否则该 Release 会被跳过。草稿与预发布不会被推送。
 8. **排行榜删除只删云端**：删除云端 Issue 不会动本机列表里的同一条成绩；反过来删除本地成绩也不会删云端。且客户端只允许删当前登录用户名下上传的记录。
 3. **国内直连不稳**：`api.github.com` 直连经常超时。当前策略是 25s/35s 超时 + 3 次重试；失败时顶部提示条会给出具体原因（超时 / 401 / 403 / 422）。
 4. **GitHub 速率**：认证后 5000 次/小时。正常使用（一次停表一个 Issue）远远够用。
