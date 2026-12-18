@@ -34,3 +34,5 @@ secrets.properties
 # 成绩备份等运行时数据
 ctimer2_scores.json
 custom_background.jpg
+
+*.idsig

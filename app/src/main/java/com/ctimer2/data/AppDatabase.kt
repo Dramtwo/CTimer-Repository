@@ -9,8 +9,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SessionEntity::class, SolveRecord::class],
-    version = 2,
-    exportSchema = false
+    version = 3,
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
@@ -28,13 +28,13 @@ abstract class AppDatabase : RoomDatabase() {
          */
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // 先保证两张表都存在（老库里 SessionEntity 一定在，SolveRecord 也基本都在）
+                // 建表语句与实体最终形态（v3）保持一致：sortOrder 带 DEFAULT 0
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `SessionEntity` (" +
                         "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                         "`name` TEXT NOT NULL, " +
                         "`createdAt` INTEGER NOT NULL, " +
-                        "`sortOrder` INTEGER NOT NULL)"
+                        "`sortOrder` INTEGER NOT NULL DEFAULT 0)"
                 )
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS `SolveRecord` (" +
@@ -66,6 +66,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v2 → v3：修正 2.11.x 的迁移隐患。
+         * 2.11.0/2.11.1 的实体没写 @ColumnInfo(defaultValue = "0")，但 1→2 迁移用 DEFAULT 0 补列，
+         * 老用户升级上来打开数据库时会因默认值不匹配而崩；而 2.11.x 全新安装的库则是「无默认值」。
+         * 这里统一重建 SessionEntity，让两条路径落到同一份 schema：sortOrder INTEGER NOT NULL DEFAULT 0。
+         * 用 defer_foreign_keys 避免 DROP 父表时触发 SolveRecord 的级联删除。
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("PRAGMA defer_foreign_keys = TRUE")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `SessionEntity_new` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`name` TEXT NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`sortOrder` INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execSQL(
+                    "INSERT INTO `SessionEntity_new` (`id`, `name`, `createdAt`, `sortOrder`) " +
+                        "SELECT `id`, `name`, `createdAt`, `sortOrder` FROM `SessionEntity`"
+                )
+                db.execSQL("DROP TABLE `SessionEntity`")
+                db.execSQL("ALTER TABLE `SessionEntity_new` RENAME TO `SessionEntity`")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -73,7 +99,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ctimer2.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

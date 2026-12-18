@@ -4,6 +4,9 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.Query
 
+/** 每个列表的成绩条数（抽屉左栏一次拿全，不用把每个列表的成绩都查出来） */
+data class SessionSolveCount(val sessionId: Long, val count: Int)
+
 @Dao
 interface SolveDao {
     @Insert
@@ -17,6 +20,12 @@ interface SolveDao {
 
     @Query("SELECT COUNT(*) FROM SolveRecord WHERE sessionId = :sessionId")
     suspend fun countBySession(sessionId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM SolveRecord")
+    suspend fun totalCount(): Int
+
+    @Query("SELECT sessionId, COUNT(*) AS count FROM SolveRecord GROUP BY sessionId")
+    suspend fun countsBySession(): List<SessionSolveCount>
 
     @Query("DELETE FROM SolveRecord WHERE sessionId = :sessionId")
     suspend fun deleteBySession(sessionId: Long)

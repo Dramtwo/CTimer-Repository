@@ -53,6 +53,8 @@ object GitHubRepository {
 
     /** 上传一条成绩；失败直接抛异常，方便调用方拿到真实原因 */
     suspend fun uploadScore(session: String, timeMs: Long, timestamp: Long, user: String? = null) {
+        // 最后一道闸：明显不合理（<0.10s 或 >1 小时）的成绩不往仓库里写
+        require(ScorePayload.isValidTime(timeMs)) { "成绩超出合理区间（0.10s–1 小时），已拒绝上传" }
         api.createIssue(
             owner = GITHUB_OWNER,
             repo = GITHUB_REPO,

@@ -81,7 +81,7 @@ fun SummaryCard(
             Spacer(Modifier.height(6.dp))
             val better = pct >= 0
             Text(
-                text = if (better) "近期进步 ${String.format("%.1f", pct)}%" else "近期退步 ${String.format("%.1f", -pct)}%",
+                text = if (better) "近期进步 ${String.format(java.util.Locale.US, "%.1f", pct)}%" else "近期退步 ${String.format(java.util.Locale.US, "%.1f", -pct)}%",
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (better) DragonCatBlue.ResultBetter else DragonCatBlue.ResultWorse
             )

@@ -4,7 +4,45 @@ CTimer2 的所有版本更新记录。APK 不放进仓库，也不作为 Release
 
 ---
 
-## v2.11.1（当前版本，versionCode 33）
+## v2.12.0（当前版本，versionCode 34）
+
+按一轮代码审查结论做的修复版本，重点在「升级不闪退、数据不丢不重复、输入不误触」。
+
+### 稳定性 / 数据
+
+- **Room 迁移闪退修复**：`SessionEntity.sortOrder` 补 `@ColumnInfo(defaultValue = "0")`，数据库升到 v3，新增 `MIGRATION_2_3` 统一重建表结构（`sortOrder INTEGER NOT NULL DEFAULT 0`），并用 `defer_foreign_keys` 避免重建父表时触发级联删除。`exportSchema = true`，schema 输出到 `app/schemas/`。
+- **自动备份原子化**：Android 10+ 改为「已有条目原地覆盖，没有则 IS_PENDING insert，失败清理半截条目」，不再先删旧再写；Android 8/9 用临时文件 + rename，且在无存储权限时降级到应用专属目录（`Android/data/com.ctimer2/files/Download/CTimer2/`），并补上 `maxSdkVersion=28` 的存储权限与启动时申请。
+- **全变更触发备份**：新增 `scheduleBackup()`（450ms 防抖、IO 线程），停表、删成绩、建/删/重命名列表、导入、云端补入后都会触发；连续写盘失败会提示一次。
+- **导入去重**：抽成 `restoreFrom()`（单事务回滚），空库直接重建，非空库按「列表名」合并列表、按「列表名|时间戳|毫秒」去重成绩；有成绩无列表的 JSON 归入「导入列表」，不再把默认列表删空。首次启动自动恢复复用同一函数。
+- **最佳纪录重算**：删除成绩 / 导入 / 云端补入后按当前列表真实成绩重算 `best_solve` / `best_ao5`；删列表时清理 DataStore 对应 key。
+- **抽屉条数**：`SolveDao.countsBySession()` 一次 GROUP BY 拿全，非当前列表不再恒显示 0。
+
+### 输入与交互
+
+- **空格键**：`dispatchKeyEvent` 先交给视图树，输入框内空格正常输入；`onPressStart/onPressEnd` 增加 `isTimerPageActive` 判定，设置 / 总评 / 排行榜 / 用户页 / 轮盘打开时不再开表停表。
+- **停表变色口径统一**：与成就判定一样都以「本列表历史最佳」为基准（原来变色比的是上一条成绩）。
+- **性能**：计时数字的逐帧状态下移到 `LiveTimerDisplay`，运行中只重组这一小块；材质滑块拖动时只改本地预览值，松手（`onValueChangeFinished`）才提交，不会每格都重烘全屏玻璃底图。
+- **小修**：去掉 `onClearBackground` 重复提示；去掉 Photo Picker URI 上必然失败的 `takePersistableUriPermission`；`configChanges` 补 `keyboard|navigation`；排行榜 `refresh()` 防并发、点击上传校验成绩区间。
+
+### 云端同步 / 安全
+
+- **同步竞态**：`applyUserName` 在同一协程里先清同步水位再起同步；`syncFromCloud` 改为持有 `Job`，切账号 / 重登时取消旧任务重新开始，用代号保证旧任务收尾不会误改 `cloudSyncing`；`logout` 同步取消。
+- **成绩载荷净化**：用户名 / 列表名限制长度、剔除控制字符、`<>|` 换全角；JSON 改用 `JSONObject` 生成；解析取最后一段标记，并拒绝 `ms` 不在 0.10s–1 小时区间的记录。上传入口（手输成绩 / 仓库层）同样校验区间。
+- **排行榜删除**：只允许删当前登录用户名下上传的 Issue，确认框与提示文案注明「只删云端，本地不受影响」。
+- **显示**：`Stats.format / formatStat / formatDelta`、`RemoteScore.displayTime`、总评百分比等全部固定 `Locale.US`。
+
+### 工程
+
+- **debug 构建**：不再挂 release 签名，fresh clone 没有 `keystore.properties` 也能 `assembleDebug`；release 仅在 keystore 文件存在时挂签名；`GITHUB_TOKEN` 注入做 Java 字符串转义。
+- **单元测试**：新增 `app/src/test`，覆盖 Stats、Scramble 约束、ScorePayload 往返与注入 / 越界用例、ScoreBackup 往返。
+- **文档**：README 第九节、CHANGELOG「关于安装包」同步为 v2.11.0 之后的事实（Token 走 BuildConfig、SSL 已恢复标准校验）；UserScreen 文案改为与全量拉取一致。
+
+### 未做（有意保留）
+
+- R8 / resource shrinking 未开启：没有实机回归条件，开启后 Gson/Retrofit 反射与 Compose 运行时风险大于收益，等有实机测试再开。
+- `TimerViewModel` 拆分（上帝类）、`best` 记录彻底改为从成绩表派生：属于结构性重构，留待后续版本。
+
+## v2.11.1（versionCode 33）
 
 只修一处署名错误，无功能变更。
 
@@ -351,9 +389,11 @@ CTimer2 的所有版本更新记录。APK 不放进仓库，也不作为 Release
 ```bash
 git clone https://github.com/Dramtwo/CTimer-Repository.git
 cd CTimer-Repository
-# 填入自己的 GitHub 细粒度 Token（需 Issues: Read and write 权限）
-# app/src/main/java/com/ctimer2/network/RetrofitClient.kt → const val GITHUB_TOKEN
-./gradlew assembleDebug
+# 在仓库根目录的 local.properties 里填入自己的 GitHub 细粒度 Token（需 Issues: Read and write 权限）
+#   github.token=github_pat_xxx
+# 不填也能编译，只是云端同步 / 排行榜不可用
+./gradlew assembleDebug          # debug 用系统默认 debug 签名，不需要 keystore
+./gradlew testDebugUnitTest      # 纯 JVM 单元测试
 ```
 
 产物在 `app/build/outputs/apk/debug/app-debug.apk`。

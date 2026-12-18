@@ -31,16 +31,25 @@ android {
         // 这样在 Android 15/16 内核的容器里不会强制 edge-to-edge、16KB page 等新行为，
         // 老容器（Android 12/13）也不会因为 targetSdk 过高被判为不兼容。
         targetSdk = 34
-        versionCode = 33
-        versionName = "2.11.1"
+        versionCode = 34
+        versionName = "2.12.0"
 
         // Token 不再硬编码进源码：构建时从 local.properties 注入 BuildConfig.GITHUB_TOKEN
-        buildConfigField("String", "GITHUB_TOKEN", "\"$githubToken\"")
+        // Java 字符串字面量转义，避免 token 里的反斜杠 / 引号把生成的 BuildConfig.java 弄坏
+        val escapedToken = githubToken
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+        buildConfigField("String", "GITHUB_TOKEN", "\"$escapedToken\"")
     }
+
+    // 只有 keystore 真存在时才挂 release 签名：fresh clone 没有 keystore.properties 也能跑 assembleDebug
+    val releaseKeystoreFile = rootProject.file(keystoreProps.getProperty("storeFile", "keystore/ctimer2-release.jks"))
+    val hasReleaseKeystore = keystorePropsFile.exists() && releaseKeystoreFile.exists()
 
     signingConfigs {
         create("release") {
-            storeFile = rootProject.file(keystoreProps.getProperty("storeFile", "keystore/ctimer2-release.jks"))
+            storeFile = releaseKeystoreFile
             storePassword = keystoreProps.getProperty("storePassword")
             keyAlias = keystoreProps.getProperty("keyAlias")
             keyPassword = keystoreProps.getProperty("keyPassword")
@@ -56,12 +65,12 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseKeystore) signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
+            // debug 走系统默认 debug 签名，不依赖 release keystore
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -74,6 +83,11 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+// Room 导出 schema（app/schemas），便于做迁移测试与版本对比
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -106,4 +120,8 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // 纯 JVM 单元测试（Stats / Scramble / ScorePayload / ScoreBackup 往返）
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

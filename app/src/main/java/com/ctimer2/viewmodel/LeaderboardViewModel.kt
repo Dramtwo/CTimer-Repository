@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.ctimer2.network.GitHubRepository
 import com.ctimer2.network.NetworkErrors
 import com.ctimer2.network.RemoteScore
+import com.ctimer2.network.ScorePayload
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -79,9 +81,13 @@ class LeaderboardViewModel : ViewModel() {
      * 不再按登录用户名过滤：所有用户的数据都拿下来，由 UI 的用户下拉框筛选，
      * 避免换设备 / 换用户名后看不到先前上传的成绩（成绩"丢失"的错觉）。
      */
+    private var refreshJob: Job? = null
+
     fun refresh() {
+        // 连点 / 上传后自动刷新与手动刷新撞车时，不并发发两次请求
+        if (refreshJob?.isActive == true) return
         _state.update { it.copy(loading = true, error = null) }
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             try {
                 val list = withContext(Dispatchers.IO) { GitHubRepository.fetchScores(null) }
                 _state.update {
@@ -121,6 +127,10 @@ class LeaderboardViewModel : ViewModel() {
             return
         }
         val ms = Math.round(parsed * 1000.0)
+        if (!ScorePayload.isValidTime(ms)) {
+            _state.update { it.copy(error = "成绩需在 0.10 秒到 1 小时之间") }
+            return
+        }
         val name = session.ifBlank { "云端成绩" }
         _state.update { it.copy(uploading = true, error = null, message = null) }
         viewModelScope.launch {
@@ -141,6 +151,15 @@ class LeaderboardViewModel : ViewModel() {
      * 失败不做本地移除（保持和云端一致），并把原因显示在提示条上。
      */
     fun deleteScore(score: RemoteScore, userName: String? = null) {
+        // Token 在设备里，任何人都能删任何人的 Issue；UI 这层只允许删当前登录用户名下的记录
+        if (userName.isNullOrBlank()) {
+            _state.update { it.copy(error = "请先登录后再删除自己上传的成绩") }
+            return
+        }
+        if (!score.user.equals(userName, ignoreCase = true)) {
+            _state.update { it.copy(error = "只能删除自己上传的成绩（这条属于 ${score.user ?: "未知用户"}）") }
+            return
+        }
         val number = score.issueNumber
         if (number <= 0) {
             _state.update { it.copy(error = "这条记录缺少 Issue 编号，无法删除") }
@@ -156,7 +175,7 @@ class LeaderboardViewModel : ViewModel() {
                     st.copy(
                         deleting = st.deleting - number,
                         scores = st.scores.filterNot { it.issueNumber == number },
-                        message = "已从 GitHub 删除成绩 ${score.displayTime}",
+                        message = "已从 GitHub 删除云端成绩 ${score.displayTime}（本地成绩不受影响）",
                         error = null
                     )
                 }

@@ -1,5 +1,6 @@
 package com.ctimer2.util
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -38,30 +39,33 @@ object Stats {
         return timesMs.average() / 1000.0
     }
 
-    /** 格式化毫秒为显示字符串：M:SS.ss 或 SS.ss */
+    /**
+     * 格式化毫秒为显示字符串：M:SS.ss 或 SS.ss。
+     * 固定 Locale.US：默认 Locale 在阿拉伯语等区域会输出非拉丁数字（١٢.٣٤），成绩显示会乱套。
+     */
     fun format(ms: Long): String {
         val sec = ms / 1000
         val centis = ((ms % 1000) / 10).toInt()
         return if (sec >= 60) {
             val m = sec / 60
             val s = sec % 60
-            "%d:%02d.%02d".format(m, s, centis)
+            String.format(Locale.US, "%d:%02d.%02d", m, s, centis)
         } else {
-            "%d.%02d".format(sec, centis)
+            String.format(Locale.US, "%d.%02d", sec, centis)
         }
     }
 
     /** 格式化统计平均值（秒，2位小数） */
     fun formatStat(seconds: Double?): String {
         if (seconds == null) return "--"
-        return String.format("%.2f", seconds)
+        return String.format(Locale.US, "%.2f", seconds)
     }
 
     /** 差值（毫秒）→ 带符号秒，如 +0.42s / -0.31s */
     fun formatDelta(deltaMs: Long): String {
         val sec = deltaMs / 1000.0
         val sign = if (sec >= 0) "+" else "-"
-        return "$sign${String.format("%.2f", abs(sec))}s"
+        return "$sign${String.format(Locale.US, "%.2f", abs(sec))}s"
     }
 
     /** 成绩总评 */

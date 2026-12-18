@@ -1,6 +1,5 @@
 package com.ctimer2.ui
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.compose.ui.draw.blur
@@ -100,25 +99,8 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
     val leaderboardOpen = vm.leaderboardPageOpen
     val userOpen = vm.userPageOpen
 
-    var displayText by remember { mutableStateOf("0.00") }
-
-    LaunchedEffect(isRunning) {
-        while (isRunning) {
-            withFrameNanos {
-                displayText = Stats.format(vm.currentElapsedMs())
-            }
-        }
-    }
-    LaunchedEffect(state, vm.lastFinishedMs) {
-        if (!isRunning) {
-            displayText = vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
-        }
-    }
-
-    val shownText = if (menuOpen) {
-        vm.browsedSolve()?.let { Stats.format(it.timeMs) } ?: displayText
-    } else displayText
-
+    // 计时数字的逐帧状态已下移到 LiveTimerDisplay（只重组那一小块），
+    // 不再写在 TimerScreen 顶层，否则运行中 60fps 每帧都会重组整个界面。
     val timerColor = when (state) {
         TimerState.RUNNING -> vm.fontPalette.color
         TimerState.HOLDING -> DragonCatBlue.HoldColor
@@ -219,16 +201,9 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
     val pickBackground = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Throwable) {
-            }
-            vm.saveCustomBackground(uri)
-        }
+        // Photo Picker 给的临时 URI 只在本次进程内可读，且不支持 takePersistableUriPermission；
+        // 这里直接把图片复制进应用私有目录（BackgroundStore），所以不需要持久化权限。
+        if (uri != null) vm.saveCustomBackground(uri)
     }
 
     // ---- 导出成绩（SAF 保存到用户选定位置）----
@@ -428,7 +403,6 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                     AppPage.NORMAL -> NormalPage(
                         vm = vm,
                         isRunning = isRunning,
-                        shownText = shownText,
                         timerColor = timerColor,
                         menuOpen = menuOpen,
                         inputHint = inputHint
@@ -473,10 +447,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        onClearBackground = {
-                            vm.clearCustomBackground()
-                            vm.showHint("已恢复默认背景")
-                        },
+                        onClearBackground = { vm.clearCustomBackground() },
                         onSelectFont = { vm.setFont(it) },
                         onSelectPalette = { vm.applyFontPalette(it) },
                         onSelectGlassMode = { vm.applyGlassMode(it) },
@@ -574,7 +545,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                 sessions = vm.sessions,
                 currentSessionId = vm.currentSessionId,
                 viewMode = vm.viewModeState,
-                countOf = { sid -> vm.solves.count { it.sessionId == sid } },
+                countOf = { sid -> vm.solveCounts[sid] ?: 0 },
                 onSelect = { vm.selectSession(it) },
                 onSelectView = { vm.setViewMode(it) },
                 onOpenSummary = { vm.toggleSummaryPage() },
@@ -643,11 +614,44 @@ private fun Modifier.backgroundBlur(blurDp: Float): Modifier {
     }
 }
 
+/**
+ * 实时刷新的计时数字：逐帧状态只留在这个小组件里，运行中每帧只重组它自己，
+ * 不会带着整个 TimerScreen / NormalPage 一起重组。
+ */
+@Composable
+private fun LiveTimerDisplay(
+    vm: TimerViewModel,
+    isRunning: Boolean,
+    menuOpen: Boolean,
+    color: Color
+) {
+    var displayText by remember { mutableStateOf("0.00") }
+    LaunchedEffect(isRunning) {
+        while (isRunning) {
+            withFrameNanos {
+                displayText = Stats.format(vm.currentElapsedMs())
+            }
+        }
+    }
+    LaunchedEffect(isRunning, vm.lastFinishedMs) {
+        if (!isRunning) {
+            displayText = vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
+        }
+    }
+    val shownText = if (menuOpen) {
+        vm.browsedSolve()?.let { Stats.format(it.timeMs) } ?: displayText
+    } else displayText
+    TimerDisplay(
+        text = shownText,
+        color = color,
+        enlarged = isRunning
+    )
+}
+
 @Composable
 private fun NormalPage(
     vm: TimerViewModel,
     isRunning: Boolean,
-    shownText: String,
     timerColor: Color,
     menuOpen: Boolean,
     inputHint: String?
@@ -759,10 +763,11 @@ private fun NormalPage(
             Spacer(Modifier.height(10.dp))
 
             // 计时数字：扁平显示，不加任何材质底板
-            TimerDisplay(
-                text = shownText,
-                color = timerColor,
-                enlarged = isRunning
+            LiveTimerDisplay(
+                vm = vm,
+                isRunning = isRunning,
+                menuOpen = menuOpen,
+                color = timerColor
             )
             Spacer(Modifier.height(18.dp))
             StatsRow(

@@ -42,6 +42,18 @@ class SessionDataStore(private val context: Context) {
         context.dataStore.edit { it[bestAo5Key(sessionId)] = seconds }
     }
 
+    /** 删除列表 / 成绩被删后清掉对应最佳纪录，避免 DataStore 里残留无主 key 或过期纪录 */
+    suspend fun clearBest(sessionId: Long) {
+        context.dataStore.edit {
+            it.remove(bestSolveKey(sessionId))
+            it.remove(bestAo5Key(sessionId))
+        }
+    }
+
+    suspend fun clearBestAo5(sessionId: Long) {
+        context.dataStore.edit { it.remove(bestAo5Key(sessionId)) }
+    }
+
     // ---- 卡片拖拽位置（dp 偏移） ----
 
     private fun cardXKey(card: String) = floatPreferencesKey("card_x_$card")

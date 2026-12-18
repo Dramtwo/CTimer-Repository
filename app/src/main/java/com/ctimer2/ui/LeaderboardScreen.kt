@@ -344,7 +344,8 @@ fun LeaderboardScreen(
             text = {
                 Text(
                     "将从 GitHub 仓库永久删除 Issue #${target.issueNumber}\n" +
-                        "${target.displayTime} · ${target.session}\n\n此操作不可撤销。",
+                        "${target.displayTime} · ${target.session}\n\n" +
+                        "只删除云端这条记录，本机列表里的成绩不受影响；只能删除自己上传的成绩。此操作不可撤销。",
                     fontSize = 13.sp,
                     color = DragonCatBlue.TextSecondary
                 )

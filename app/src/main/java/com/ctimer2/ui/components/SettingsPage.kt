@@ -563,6 +563,10 @@ private fun SliderRow(
     suffix: String,
     onChange: (Float) -> Unit
 ) {
+    // 拖动过程只改本地预览值，松手（onValueChangeFinished）才提交给 ViewModel。
+    // 以前每移动一格都写回 VM → 触发全屏玻璃底图重新烘焙，拖滑块整屏一卡一卡的。
+    var dragValue by remember { mutableStateOf<Float?>(null) }
+    val shown = dragValue ?: value
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
@@ -571,13 +575,17 @@ private fun SliderRow(
             modifier = Modifier.width(58.dp)
         )
         Slider(
-            value = value,
-            onValueChange = onChange,
+            value = shown,
+            onValueChange = { dragValue = it },
+            onValueChangeFinished = {
+                dragValue?.let(onChange)
+                dragValue = null
+            },
             valueRange = range,
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = "${value.toInt()}$suffix",
+            text = "${shown.toInt()}$suffix",
             fontSize = 10.sp,
             color = DragonCatBlue.TextSecondary,
             modifier = Modifier.width(38.dp),

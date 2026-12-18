@@ -5,7 +5,7 @@
 
 - **包名**：`com.ctimer2`
 - **应用名**：CTimer2
-- **当前版本**：2.11.1（versionCode 33）
+- **当前版本**：2.12.0（versionCode 34）
 - **最低系统**：Android 8.0（API 26）
 - **目标 / 编译 SDK**：API 36（Android 16）
 - **形态**：横屏锁定、全 Compose UI、无 XML 布局
@@ -248,7 +248,8 @@ cd CubeTimer
 export JAVA_HOME=<path>/jdk-17.0.12+7
 export ANDROID_HOME=<path>/android-sdk
 export PATH=$JAVA_HOME/bin:$PATH
-./gradlew assembleDebug --console=plain
+./gradlew assembleDebug --console=plain   # debug 用系统默认 debug 签名，不需要 keystore.properties
+./gradlew testDebugUnitTest --console=plain   # 纯 JVM 单元测试（Stats / Scramble / ScorePayload / ScoreBackup）
 ```
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`
@@ -290,13 +291,16 @@ aapt dump badging app-debug.apk | grep -E "^package|application-label:"
 | **2.10.0** | **新增首次进入的新用户引导（默认头像 + 用户名 + 创建即同步云端）；新增版本更新日志弹窗（确定 / 下次不再提醒）** |
 | **2.11.0** | **安全加固（移除 SSL 放宽、Token 走 BuildConfig）；分页拉满 + 网络错误细分；排行榜计算下放 ViewModel、RemoteScore @Immutable、低端机自动降级；Room 正规 Migration** |
 | **2.11.1** | **署名修正：关于页改为「撰稿 / 开发：@Boziwan」，模型名不再与作者并列** |
+| **2.12.0** | **代码审查修复：Room 迁移补列默认值并升 v3（修升级闪退）；备份原子化 + 全变更触发 + Android 8/9 权限回退；空格键输入框优先与功能页屏蔽；同步竞态（切账号 / 重登清水位）；抽屉条数、导入去重合并、最佳纪录重算；成绩载荷净化与区间校验；逐帧重组下移、滑块松手提交；debug 构建不再依赖 release keystore；补 JVM 单元测试** |
 
 ---
 
 ## 九、注意事项与已知限制
 
-1. **Token 硬编码**：GitHub PAT 写在 `network/RetrofitClient.kt` 的 `const val GITHUB_TOKEN`，任何反编译本 APK 的人都能拿到并拥有该仓库写权限。**仅限自用，不要公开分发。** 若要发布正式版，应改为运行时输入 + 只开 Issues 读写的最小权限 Token。
-2. **SSL 放宽**：为应对加速器 / 运营商对 `api.github.com` 的证书替换（`Trust anchor for certification path not found`），`RetrofitClient` 对 GitHub 域名放宽了证书校验。这降低中间人攻击成本，同样只适合自用。
+1. **Token 随包分发**（v2.11.0 起已不再硬编码在源码里，但构建时仍经 `local.properties` 注入 `BuildConfig.GITHUB_TOKEN` 编进 APK）：任何反编译本 APK 的人都能拿到，并拥有该仓库 Issues 的写权限（还能删任何人的成绩）。**仅限自用，不要公开分发。** 自用时请把 Token 权限缩到最小（仅该仓库 Issues 读写）并定期轮换；要公开分发必须换方案（只发源码每人填自己的 Token / GitHub OAuth Device Flow / 自建后端）。
+2. **SSL 校验为标准模式**：v2.11.0 已移除 SSL 放宽，恢复系统默认证书链与主机名校验。如果所在网络对 `api.github.com` 做了证书替换，请换网络而不是降低校验。
+7. **成绩区间**：上传与解析都只接受 0.10s–1 小时之间的成绩；用户名最长 32 字、列表名最长 40 字，控制字符与 `<>|` 会被净化。
+8. **排行榜删除只删云端**：删除云端 Issue 不会动本机列表里的同一条成绩；反过来删除本地成绩也不会删云端。且客户端只允许删当前登录用户名下上传的记录。
 3. **国内直连不稳**：`api.github.com` 直连经常超时。当前策略是 25s/35s 超时 + 3 次重试；失败时顶部提示条会给出具体原因（超时 / 401 / 403 / 422）。
 4. **GitHub 速率**：认证后 5000 次/小时。正常使用（一次停表一个 Issue）远远够用。
 5. **页面切换语义**：功能页是切换式（再点同一图标即收起），返回按钮仍保留。

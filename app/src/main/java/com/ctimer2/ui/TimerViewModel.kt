@@ -13,7 +13,9 @@ import com.ctimer2.data.AppDatabase
 import com.ctimer2.data.SessionDataStore
 import com.ctimer2.data.SessionEntity
 import com.ctimer2.data.SolveRecord
+import androidx.room.withTransaction
 import com.ctimer2.network.GitHubRepository
+import com.ctimer2.network.ScorePayload
 import com.ctimer2.ui.components.ResultRow
 import com.ctimer2.ui.components.WheelSlot
 import com.ctimer2.ui.theme.DragonCatBlue
@@ -28,9 +30,11 @@ import com.ctimer2.util.Summary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 enum class TimerState { IDLE, HOLDING, READY, RUNNING }
 
@@ -89,6 +93,10 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     var currentSessionId by mutableStateOf<Long?>(null)
         private set
     var solves by mutableStateOf<List<SolveRecord>>(emptyList())
+        private set
+
+    /** 每个列表的成绩条数（抽屉左栏用）：一次 GROUP BY 拿全，而不是只统计当前列表 */
+    var solveCounts by mutableStateOf<Map<Long, Int>>(emptyMap())
         private set
 
     // ---- 抽屉 ----
@@ -205,7 +213,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 引导页：创建用户 → 记下已引导 → 拉一次这个账号的云端成绩 */
     fun completeOnboarding(name: String) {
-        val clean = name.trim()
+        val clean = ScorePayload.sanitizeName(name, ScorePayload.MAX_USER_LEN)
         if (clean.isEmpty()) {
             showHint("先取个名字吧")
             return
@@ -234,20 +242,26 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     fun applyUserName(name: String) {
-        val clean = name.trim()
+        val clean = ScorePayload.sanitizeName(name, ScorePayload.MAX_USER_LEN)
         if (clean.isEmpty()) return
         userName = clean
         viewModelScope.launch {
             dataStore.setUserName(clean)
+            // 同一协程里按顺序执行：先把同步水位清掉，再起新账号的强制同步。
+            // 以前 clearSyncWatermark 是单独 launch，和 syncFromCloud 并行，不保证谁先谁后，
+            // 重新登录同一账号时可能走成增量拉取，漏掉旧成绩。
+            dataStore.clearSyncWatermark()
             showHint("已登录：$clean")
+            syncFromCloud(silent = false, force = true)
         }
-        // 切换用户后重新按新用户拉一次自己的成绩（强制，绕过水位）
-        viewModelScope.launch { dataStore.clearSyncWatermark() }
-        syncFromCloud(silent = false, force = true)
     }
 
     fun logout() {
         userName = null
+        syncJob?.cancel()
+        syncJob = null
+        syncGeneration++
+        cloudSyncing = false
         viewModelScope.launch {
             dataStore.clearUserName()
             showHint("已退出登录")
@@ -287,48 +301,60 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
      *
      * @param force 登录/切换账号时用，绕过水位判定立刻同步一次
      */
+    private var syncJob: Job? = null
+
+    /** 每次发起同步自增；旧任务被取消后它的收尾代码不会再误改 cloudSyncing */
+    private var syncGeneration = 0
+
     fun syncFromCloud(silent: Boolean = false, force: Boolean = false) {
-        if (cloudSyncing) return
         val me = userName
         if (me.isNullOrBlank()) {
             // 游客：只玩本地，绝不自动拉取云端
+            syncJob?.cancel()
+            syncJob = null
+            syncGeneration++
+            cloudSyncing = false
             if (!silent) cloudStatus = "未登录，仅使用本地成绩"
             return
         }
+        // 正在同步时切了账号 / 手动重试：取消旧任务，按最新的账号重新拉。
+        // 以前这里直接 `if (cloudSyncing) return`，新账号的这次同步会被丢掉，界面显示已登录却没有成绩。
+        syncJob?.cancel()
+        val gen = ++syncGeneration
         cloudSyncing = true
-        viewModelScope.launch {
-            val lastUser = dataStore.lastSyncUser().first()
-            val lastAt = dataStore.lastSyncAt().first() ?: 0L
-            val now = System.currentTimeMillis()
-            if (!force && lastUser.equals(me, ignoreCase = true) &&
-                now - lastAt in 0 until syncThrottleMs
-            ) {
-                // 刚同步过，直接收工
-                cloudSyncing = false
-                if (!silent) cloudStatus = "云端已是最新"
-                return@launch
-            }
-            // 增量窗口：上次同步时间再往前 5 分钟，容忍时钟偏差与并发提交
-            val sinceIso = if (lastUser.equals(me, ignoreCase = true) && lastAt > 0) {
-                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
-                    .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
-                    .format(java.util.Date(lastAt - 5 * 60 * 1000L))
-            } else null
+        val job = viewModelScope.launch {
+            try {
+                val lastUser = dataStore.lastSyncUser().first()
+                val lastAt = dataStore.lastSyncAt().first() ?: 0L
+                val now = System.currentTimeMillis()
+                if (!force && lastUser.equals(me, ignoreCase = true) &&
+                    now - lastAt in 0 until syncThrottleMs
+                ) {
+                    // 刚同步过，直接收工
+                    if (!silent) cloudStatus = "云端已是最新"
+                    return@launch
+                }
+                // 增量窗口：上次同步时间再往前 5 分钟，容忍时钟偏差与并发提交
+                val sinceIso = if (lastUser.equals(me, ignoreCase = true) && lastAt > 0) {
+                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+                        .format(java.util.Date(lastAt - 5 * 60 * 1000L))
+                } else null
 
-            val remote = withContext(Dispatchers.IO) {
-                runCatching { GitHubRepository.fetchScores(me, sinceIso) }.getOrNull()
-            }
-            cloudSyncing = false
-            if (remote == null) {
-                if (!silent) cloudStatus = "云端连接失败"
-                return@launch
-            }
-            // 成功即记水位（即使这次没拉到新数据，也算「已检查过」）
-            dataStore.setSyncWatermark(me, now)
-            if (remote.isEmpty()) {
-                if (!silent) cloudStatus = "云端暂无新成绩"
-                return@launch
-            }
+                val remote = withContext(Dispatchers.IO) {
+                    runCatching { GitHubRepository.fetchScores(me, sinceIso) }.getOrNull()
+                }
+                ensureActive()
+                if (remote == null) {
+                    if (!silent) cloudStatus = "云端连接失败"
+                    return@launch
+                }
+                // 成功即记水位（即使这次没拉到新数据，也算「已检查过」）
+                dataStore.setSyncWatermark(me, now)
+                if (remote.isEmpty()) {
+                    if (!silent) cloudStatus = "云端暂无新成绩"
+                    return@launch
+                }
 
             // 现有成绩的指纹集合。注意：远端 key 里带用户名前缀，本地没有，
             // 所以这里统一用「列表名|时间戳|毫秒」比较 —— 以前直接拿 rs.key 去比导致永远对不上，
@@ -368,10 +394,19 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                 added++
             }
 
-            sessions = sessionDao.getAll()
-            reloadSolves()
-            cloudStatus = if (added > 0) "从云端补入 $added 条成绩" else "云端已是最新"
+                ensureActive()
+                sessions = sessionDao.getAll()
+                reloadSolves()
+                if (added > 0) {
+                    currentSessionId?.let { recomputeBestRecords(it, solves) }
+                    scheduleBackup()
+                }
+                cloudStatus = if (added > 0) "从云端补入 $added 条成绩" else "云端已是最新"
+            } finally {
+                if (gen == syncGeneration) cloudSyncing = false
+            }
         }
+        syncJob = job
     }
 
     // ---- 成绩浏览（悬浮菜单上一条/下一条） ----
@@ -624,93 +659,152 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         return ScoreBackup.buildJson(allSessions, allSolves)
     }
 
-    /** 导入 JSON：列表重建、成绩按列表重映射 */
+    private data class RestoreOutcome(val sessionsAdded: Int, val solvesAdded: Int, val solvesSkipped: Int)
+
+    /**
+     * 把解析好的备份合并进本地库（单事务，出错整体回滚）。
+     * - 库里一条成绩都没有且最多只有一个列表（刚装好、只有默认空列表）→ 直接清空重建；
+     * - 否则按「列表名」合并列表、按「列表名|时间戳|毫秒」去重合并成绩：同一份备份导入两次不会翻倍；
+     * - 文件里有成绩但 sessions 为空（或成绩指向不存在的列表）→ 归入合成的「导入列表」，不再丢成绩。
+     */
+    private suspend fun restoreFrom(parsed: ScoreBackup.Parsed): RestoreOutcome {
+        val db = AppDatabase.getInstance(getApplication())
+        return db.withTransaction {
+            val existingSessions = sessionDao.getAll()
+            val totalSolves = solveDao.totalCount()
+            val pristine = existingSessions.size <= 1 && totalSolves == 0
+            if (pristine) {
+                existingSessions.forEach { sessionDao.delete(it.id) }
+            }
+
+            val byName = if (pristine) mutableMapOf() else
+                existingSessions.associateBy { it.name }.toMutableMap()
+            val nameById = mutableMapOf<Long, String>()
+            var nextOrder = (existingSessions.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            var addedSessions = 0
+
+            parsed.sessions.forEachIndexed { idx, s ->
+                val name = ScorePayload.sanitizeName(s.name, ScorePayload.MAX_SESSION_LEN).ifBlank { "导入列表" }
+                nameById[s.id] = name
+                if (name !in byName) {
+                    val order = if (pristine) (if (s.sortOrder > 0) s.sortOrder else idx) else nextOrder++
+                    val newId = sessionDao.insert(
+                        SessionEntity(
+                            name = name,
+                            createdAt = if (s.createdAt > 0) s.createdAt else System.currentTimeMillis(),
+                            sortOrder = order
+                        )
+                    )
+                    byName[name] = SessionEntity(newId, name, s.createdAt, order)
+                    addedSessions++
+                }
+            }
+
+            // 现有成绩的去重指纹（列表名|时间戳|毫秒），与云端同步同一套口径
+            val existingKeys = mutableSetOf<String>()
+            if (!pristine) {
+                val sidToName = existingSessions.associate { it.id to it.name }
+                solveDao.getAll().forEach { r ->
+                    sidToName[r.sessionId]?.let { existingKeys += "$it|${r.timestamp}|${r.timeMs}" }
+                }
+            }
+
+            var addedSolves = 0
+            var skipped = 0
+            parsed.solves.forEach { r ->
+                if (r.timeMs <= 0) {
+                    skipped++
+                    return@forEach
+                }
+                val name = nameById[r.sessionId] ?: "导入列表"
+                val target = byName[name] ?: run {
+                    val newId = sessionDao.insert(
+                        SessionEntity(name = name, createdAt = System.currentTimeMillis(), sortOrder = nextOrder++)
+                    )
+                    SessionEntity(newId, name, System.currentTimeMillis(), 0).also { byName[name] = it }
+                }
+                val ts = if (r.timestamp > 0) r.timestamp else System.currentTimeMillis()
+                val key = "$name|$ts|${r.timeMs}"
+                if (key in existingKeys) {
+                    skipped++
+                    return@forEach
+                }
+                solveDao.insert(SolveRecord(sessionId = target.id, timeMs = r.timeMs, timestamp = ts))
+                existingKeys += key
+                addedSolves++
+            }
+            RestoreOutcome(addedSessions, addedSolves, skipped)
+        }
+    }
+
+    /** 导入 JSON：按列表名 / 成绩指纹合并去重，重复导入不会翻倍 */
     fun importFromJson(json: String) {
         viewModelScope.launch {
-            val parsed = ScoreBackup.parse(json)
+            val parsed = withContext(Dispatchers.IO) { ScoreBackup.parse(json) }
             if (parsed == null) {
                 showHint("导入失败：文件格式不对")
                 return@launch
             }
-            var count = 0
-            if (sessionDao.count() <= 1 && solves.isEmpty()) {
-                // 当前是空库（只有一个默认列表且无成绩）：直接清空默认列表再按文件重建
-                currentSessionId?.let { sessionDao.delete(it) }
-                sessionDao.getAll().forEach { sessionDao.delete(it.id) }
-            }
-            val idMap = mutableMapOf<Long, Long>()
-            parsed.sessions.forEachIndexed { idx, s ->
-                val newId = sessionDao.insert(
-                    SessionEntity(
-                        name = s.name.ifBlank { "导入列表" },
-                        createdAt = if (s.createdAt > 0) s.createdAt else System.currentTimeMillis(),
-                        sortOrder = if (s.sortOrder > 0) s.sortOrder else idx
-                    )
+            try {
+                val out = restoreFrom(parsed)
+                sessions = sessionDao.getAll()
+                val target = sessions.firstOrNull { it.id == currentSessionId } ?: sessions.firstOrNull()
+                currentSessionId = target?.id
+                currentSessionId?.let { dataStore.setCurrentSession(it) }
+                reloadSolves()
+                currentSessionId?.let { recomputeBestRecords(it, solves) }
+                scheduleBackup()
+                showHint(
+                    if (out.solvesSkipped > 0) "导入完成：新增 ${out.solvesAdded} 条，跳过重复 ${out.solvesSkipped} 条"
+                    else "导入完成：${out.sessionsAdded} 个新列表 / ${out.solvesAdded} 条成绩"
                 )
-                idMap[s.id] = newId
+            } catch (_: Throwable) {
+                showHint("导入失败：写入数据库出错，已回滚")
             }
-            parsed.solves.forEach { r ->
-                val sid = idMap[r.sessionId]
-                if (sid != null && r.timeMs > 0) {
-                    solveDao.insert(
-                        SolveRecord(
-                            sessionId = sid,
-                            timeMs = r.timeMs,
-                            timestamp = if (r.timestamp > 0) r.timestamp else System.currentTimeMillis()
-                        )
-                    )
-                    count++
-                }
-            }
-            sessions = sessionDao.getAll()
-            val target = sessions.firstOrNull { it.id == currentSessionId } ?: sessions.firstOrNull()
-            currentSessionId = target?.id
-            currentSessionId?.let { dataStore.setCurrentSession(it) }
-            reloadSolves()
-            showHint("导入完成：${parsed.sessions.size} 个列表 / $count 条成绩")
         }
     }
 
-    /** 自动备份到 Download/CTimer2（换包名后可在文件管理器找回，再手动导入） */
-    fun autoBackup() {
-        viewModelScope.launch {
+    private var backupJob: Job? = null
+    private var backupFailedWarned = false
+
+    /**
+     * 自动备份统一入口：任何会改动成绩 / 列表的操作都调它。
+     * 450ms 防抖合并连续操作；构建 JSON 与写文件放到 IO 线程；写入失败提示一次。
+     * 以前只有 stopTimer 调 autoBackup，删除 / 重命名 / 导入后不备份，
+     * 新设备恢复时会把已经删掉的成绩「复活」。
+     */
+    fun scheduleBackup() {
+        backupJob?.cancel()
+        backupJob = viewModelScope.launch {
+            delay(450)
             try {
-                val json = buildBackupJson()
-                ScoreBackup.autoBackup(getApplication(), json)
+                val json = withContext(Dispatchers.IO) { buildBackupJson() }
+                val ok = withContext(Dispatchers.IO) { ScoreBackup.autoBackup(getApplication(), json) }
+                if (ok) {
+                    backupFailedWarned = false
+                } else if (!backupFailedWarned) {
+                    backupFailedWarned = true
+                    showHint("自动备份失败：请检查存储空间或存储权限")
+                }
             } catch (_: Throwable) {
             }
         }
     }
 
+    /** 兼容旧调用名 */
+    fun autoBackup() = scheduleBackup()
+
     init {
         viewModelScope.launch {
-            // 首次启动（库里没有任何列表）：先看公共下载目录有没有历史备份
+            // 首次启动（库里没有任何列表）：先看下载目录有没有历史备份（文件读取与解析放 IO 线程）
             if (sessionDao.count() == 0) {
-                val backup = ScoreBackup.readAutoBackup(getApplication())
-                val parsed = backup?.let { ScoreBackup.parse(it) }
+                val parsed = withContext(Dispatchers.IO) {
+                    ScoreBackup.readAutoBackup(getApplication())?.let { ScoreBackup.parse(it) }
+                }
                 if (parsed != null) {
-                    val idMap = mutableMapOf<Long, Long>()
-                    parsed.sessions.forEachIndexed { idx, s ->
-                        val newId = sessionDao.insert(
-                            SessionEntity(
-                                name = s.name.ifBlank { "导入列表" },
-                                createdAt = if (s.createdAt > 0) s.createdAt else System.currentTimeMillis(),
-                                sortOrder = if (s.sortOrder > 0) s.sortOrder else idx
-                            )
-                        )
-                        idMap[s.id] = newId
-                    }
-                    parsed.solves.forEach { r ->
-                        val sid = idMap[r.sessionId]
-                        if (sid != null && r.timeMs > 0) {
-                            solveDao.insert(
-                                SolveRecord(
-                                    sessionId = sid,
-                                    timeMs = r.timeMs,
-                                    timestamp = if (r.timestamp > 0) r.timestamp else System.currentTimeMillis()
-                                )
-                            )
-                        }
+                    try {
+                        restoreFrom(parsed)
+                    } catch (_: Throwable) {
                     }
                 }
             }
@@ -819,8 +913,30 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun reloadSolves() {
+        solveCounts = solveDao.countsBySession().associate { it.sessionId to it.count }
         val sid = currentSessionId ?: return
         solves = solveDao.getBySession(sid)
+    }
+
+    /**
+     * 删除成绩 / 导入 / 云端补入后，按当前列表的真实成绩重算 DataStore 里的最佳纪录。
+     * 以前 best_solve / best_ao5 只增不减：删掉最快那条后纪录还在，下次打破它也不算「新纪录」。
+     */
+    private suspend fun recomputeBestRecords(sid: Long, list: List<SolveRecord>) {
+        val bestSolve = list.minOfOrNull { it.timeMs }
+        if (bestSolve == null) {
+            dataStore.clearBest(sid)
+            return
+        }
+        var bestAo5: Double? = null
+        if (list.size >= 5) {
+            for (i in 0..list.size - 5) {
+                val v = Stats.ao5(list.subList(i, i + 5).map { it.timeMs }) ?: continue
+                if (bestAo5 == null || v < bestAo5!!) bestAo5 = v
+            }
+        }
+        dataStore.setBestSolve(sid, bestSolve)
+        if (bestAo5 != null) dataStore.setBestAo5(sid, bestAo5!!) else dataStore.clearBestAo5(sid)
     }
 
     // ---- 抽屉控制 ----
@@ -836,10 +952,14 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- 统一输入：触摸 / 鼠标 / 空格 全部走这两个入口 ----
 
+    /** 当前是否停在计时主界面：任何功能页 / 抽屉 / 轮盘 / 引导 / 更新日志打开时都不响应开表停表 */
+    val isTimerPageActive: Boolean
+        get() = !onboardingVisible && !changelogOpen && !drawerOpen && !summaryPageOpen &&
+            !settingsPageOpen && !leaderboardPageOpen && !userPageOpen && !actionMenuOpen
+
     /** 按下（触摸 down、鼠标左键 down、空格 ACTION_DOWN） */
     fun onPressStart() {
-        if (onboardingVisible || changelogOpen) return
-        if (drawerOpen) return
+        if (!isTimerPageActive) return
         if (timerState == TimerState.RUNNING) {
             stopTimer()
             return
@@ -854,8 +974,11 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 松开（触摸 up、鼠标 up、空格 ACTION_UP） */
     fun onPressEnd() {
-        if (onboardingVisible || changelogOpen) return
-        if (drawerOpen) return
+        if (!isTimerPageActive) {
+            // 按住期间被切走了页面 / 弹出浮层：作废这次按压，不要松手时突然开表
+            onCancel()
+            return
+        }
         holdJob?.cancel()
         holdJob = null
         when (timerState) {
@@ -895,25 +1018,22 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         // 本次复原结束，换一条新打乱
         refreshScramble()
 
-        val prevBest = solves.firstOrNull()?.timeMs
+        // 统一口径：变色与成就判定都跟「历史最佳」比（以前变色比的是上一条成绩，两个基准打架）
+        val bestBefore = solves.minOfOrNull { it.timeMs }
+        val isFirstSolve = solves.isEmpty()
         flashColor = when {
-            prevBest == null -> DragonCatBlue.ResultFirst
-            ms < prevBest -> DragonCatBlue.ResultBetter
-            ms > prevBest -> DragonCatBlue.ResultWorse
+            bestBefore == null -> DragonCatBlue.ResultFirst
+            ms < bestBefore -> DragonCatBlue.ResultBetter
+            ms > bestBefore -> DragonCatBlue.ResultWorse
             else -> DragonCatBlue.ResultFirst
         }
 
         viewModelScope.launch {
             val sid = currentSessionId ?: return@launch
-
-            // 用内存中的当前列表成绩做判定（与列表同源，不依赖 DataStore 读取时序）
-            val bestBefore = solves.minOfOrNull { it.timeMs }
-            val isFirstSolve = solves.isEmpty()
-
             val now = System.currentTimeMillis()
             solveDao.insert(SolveRecord(sessionId = sid, timeMs = ms, timestamp = now))
             reloadSolves()
-            autoBackup()
+            scheduleBackup()
 
             // 本地每记录一条成绩，立即推到云端，并把进度显示在顶部提示条上
             val sessionName = sessions.firstOrNull { it.id == sid }?.name ?: "默认列表"
@@ -955,7 +1075,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                     dataStore.setBestAo5(sid, newAo5)
                     if (title == null) {
                         title = "ao5 最快"
-                        label = "本列表 ao5 新纪录 ${String.format("%.2f", newAo5)}s"
+                        label = "本列表 ao5 新纪录 ${String.format(Locale.US, "%.2f", newAo5)}s"
                     }
                 }
             }
@@ -989,7 +1109,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun createSession(name: String) {
-        val trimmed = name.trim()
+        val trimmed = ScorePayload.sanitizeName(name, ScorePayload.MAX_SESSION_LEN)
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             val order = sessions.size
@@ -1004,15 +1124,17 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             currentSessionId = newId
             dataStore.setCurrentSession(newId)
             reloadSolves()
+            scheduleBackup()
         }
     }
 
     fun renameSession(id: Long, name: String) {
-        val trimmed = name.trim()
+        val trimmed = ScorePayload.sanitizeName(name, ScorePayload.MAX_SESSION_LEN)
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             sessionDao.rename(id, trimmed)
             sessions = sessionDao.getAll()
+            scheduleBackup()
         }
     }
 
@@ -1021,6 +1143,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             if (sessionDao.count() <= 1) return@launch
             sessionDao.delete(id) // 外键级联删除成绩
+            dataStore.clearBest(id) // 清掉这个列表在 DataStore 里的最佳纪录，避免无主 key 残留
             sessions = sessionDao.getAll()
             if (currentSessionId == id) {
                 val fallback = sessions.firstOrNull()
@@ -1028,6 +1151,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                 fallback?.let { dataStore.setCurrentSession(it.id) }
             }
             reloadSolves()
+            scheduleBackup()
         }
     }
 
@@ -1076,6 +1200,8 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             solveDao.deleteById(target.id)
             reloadSolves()
+            currentSessionId?.let { recomputeBestRecords(it, solves) }
+            scheduleBackup()
             // 删除后调整浏览位置，避免越界
             if (wasBrowsing) {
                 browseIndex = when {
@@ -1101,7 +1227,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     val avg: Double? get() = Stats.avg(solves.map { it.timeMs })
     val lastMs: Long? get() = solves.firstOrNull()?.timeMs
 
-    fun solveCount(sessionId: Long): Int = solves.count { it.sessionId == sessionId }
+    fun solveCount(sessionId: Long): Int = solveCounts[sessionId] ?: 0
 
     /**
      * 按当前视图模式生成成绩行。

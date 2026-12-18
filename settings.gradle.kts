@@ -15,6 +15,8 @@ dependencyResolutionManagement {
         }
         mavenCentral()
         maven { url = uri("https://maven.aliyun.com/repository/public") }
+        // 本机 ~/.m2 有缓存时优先命中；没有则照常走上面的远程仓库
+        mavenLocal()
     }
 }
 rootProject.name = "CTimer2"
