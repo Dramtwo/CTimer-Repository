@@ -317,6 +317,15 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             if (!silent) cloudStatus = "未登录，仅使用本地成绩"
             return
         }
+        // 没有访问令牌：不要把「没配令牌」报成「云端连接失败」，也不要去碰网络
+        if (!com.ctimer2.network.TokenStore.isConfigured) {
+            syncJob?.cancel()
+            syncJob = null
+            syncGeneration++
+            cloudSyncing = false
+            if (!silent) cloudStatus = "未填写云端访问令牌，同步已暂停"
+            return
+        }
         // 正在同步时切了账号 / 手动重试：取消旧任务，按最新的账号重新拉。
         // 以前这里直接 `if (cloudSyncing) return`，新账号的这次同步会被丢掉，界面显示已登录却没有成绩。
         syncJob?.cancel()
@@ -767,6 +776,9 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     private var backupJob: Job? = null
     private var backupFailedWarned = false
 
+    /** 「没填访问令牌」只提示一次，不要每次停表都刷 */
+    private var tokenMissingWarned = false
+
     /**
      * 自动备份统一入口：任何会改动成绩 / 列表的操作都调它。
      * 450ms 防抖合并连续操作；构建 JSON 与写文件放到 IO 线程；写入失败提示一次。
@@ -989,6 +1001,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         }
         com.ctimer2.network.TokenStore.update(token)
         hasGithubToken = true
+        tokenMissingWarned = false
         viewModelScope.launch {
             dataStore.setGithubToken(token)
             showHint("已保存访问令牌")
@@ -1269,6 +1282,18 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             val sessionName = sessions.firstOrNull { it.id == sid }?.name ?: "默认列表"
             val pretty = Stats.format(ms)
             launch(Dispatchers.IO) {
+                // 没填令牌就别发请求了：本地照常记录，只提示一次去哪填
+                if (!com.ctimer2.network.TokenStore.isConfigured) {
+                    withContext(Dispatchers.Main) {
+                        if (!tokenMissingWarned) {
+                            tokenMissingWarned = true
+                            cloudUploadHint = "未填写云端访问令牌，成绩只保存在本地"
+                            delay(4000)
+                            cloudUploadHint = null
+                        }
+                    }
+                    return@launch
+                }
                 withContext(Dispatchers.Main) {
                     cloudUploadHint = "成绩 $pretty 正在上传至 GitHub 仓库…"
                 }

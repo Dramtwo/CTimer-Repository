@@ -56,7 +56,7 @@ object ApkInstaller {
             .header("Accept", "application/octet-stream")
             .build()
 
-        UpdateClient.http.newCall(request).execute().use { response ->
+        UpdateClient.downloadClient.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("下载失败（HTTP ${response.code}）")
             val body = response.body ?: error("下载失败：服务器没有返回内容")
             val total = body.contentLength().takeIf { it > 0 } ?: candidate.size

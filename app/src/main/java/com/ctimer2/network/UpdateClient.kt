@@ -62,4 +62,21 @@ object UpdateClient {
             .build()
             .create(UpdateApi::class.java)
     }
+
+    /**
+     * 下载 APK 用的客户端：**不带任何凭证**。
+     *
+     * 下载地址会 302 到 `release-assets.githubusercontent.com`，那是另一套签名 URL（SAS）。
+     * 把 Bearer Token 发给非 API 域名既没必要也不安全，所以这里刻意用一个干净的 client：
+     * 公开仓的附件本来就能匿名下载。
+     */
+    val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(25, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
 }
