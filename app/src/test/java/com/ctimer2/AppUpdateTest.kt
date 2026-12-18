@@ -137,9 +137,33 @@ class AppUpdateTest {
     }
 
     @Test
+    fun digestMatchesIgnoresCaseAndWhitespace() {
+        // GitHub 给的是小写，本地 toHex() 产出大写 —— 实际回归：这两串曾被判为不相等
+        val lower = "0681124c930115274b84f3a4e3a8c9e85390dc79913e29b67a61916b6f1fcf94"
+        val upper = lower.uppercase()
+        assertTrue(AppUpdate.digestMatches(lower, upper))
+        assertTrue(AppUpdate.digestMatches("  $lower ", upper))
+        assertTrue(AppUpdate.digestMatches(null, upper))
+        assertTrue(AppUpdate.digestMatches(lower, ""))
+        assertTrue(!AppUpdate.digestMatches(lower, "deadbeef"))
+    }
+
+    @Test
     fun formatSize() {
         assertEquals("8.0 MB", AppUpdate.formatSize(8_388_608))
         assertEquals("512 KB", AppUpdate.formatSize(524_288))
         assertEquals("未知大小", AppUpdate.formatSize(0))
+    }
+
+    @Test
+    fun notesStripMarkdown() {
+        val body = "## CTimer2 v2.13.2\n\n**修复校验**\n- 用 `x` 代替\n\nversionCode=37"
+        val notes = AppUpdate.notesOfBody(body)
+        assertTrue(notes.startsWith("CTimer2 v2.13.2"))
+        assertTrue(notes.contains("修复校验"))
+        assertTrue(!notes.contains("**"))
+        assertTrue(!notes.contains("`"))
+        assertTrue(!notes.contains("##"))
+        assertTrue(!notes.contains("versionCode"))
     }
 }

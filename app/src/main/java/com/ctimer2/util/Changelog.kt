@@ -17,6 +17,16 @@ object Changelog {
 
     val entries: List<Entry> = listOf(
         Entry(
+            versionCode = 37,
+            versionName = "2.13.2",
+            title = "修复应用内更新校验误报",
+            items = listOf(
+                "修复在 2.13.0 上更新 2.13.1 时提示「校验失败：安装包已被篡改或不完整」：本地算出的摘要是大写十六进制，GitHub 给的是小写，两边被当成不相等，好包全被判成篡改",
+                "现在摘要比较忽略大小写与首尾空白；签名与版本号两道校验保持不变",
+                "补充对应单元测试，覆盖大小写、空白与不匹配场景"
+            )
+        ),
+        Entry(
             versionCode = 36,
             versionName = "2.13.1",
             title = "轮盘打乱真生效 & 无令牌不再闪退",

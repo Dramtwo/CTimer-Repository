@@ -43,11 +43,21 @@ object AppUpdate {
         return markRegex.find(body)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
     }
 
-    /** 展示用的更新说明：去掉 versionCode 标记行，避免用户看到一行技术标记 */
+    /**
+     * 展示用的更新说明：去掉 versionCode 标记行，避免用户看到一行技术标记；
+     * 同时把常见 Markdown 记号（`## ` 标题、`**` 加粗、行内反引号）抹平 ——
+     * 弹窗里是纯文本显示，不清理的话用户会看到满屏 `##` 与 `**`。
+     */
     fun notesOfBody(body: String?): String {
         if (body.isNullOrBlank()) return ""
         return body.lineSequence()
             .filterNot { it.trim().let { l -> l.startsWith(MARK) || markRegex.matches(l) } }
+            .map { raw ->
+                raw.trimEnd()
+                    .replace(Regex("^\\s{0,3}#{1,6}\\s*"), "")
+                    .replace("**", "")
+                    .replace("`", "")
+            }
             .joinToString("\n")
             .trim()
     }
@@ -84,6 +94,18 @@ object AppUpdate {
 
         val best = candidates.maxByOrNull { it.versionCode } ?: return null
         return if (best.versionCode > currentVersionCode) best else null
+    }
+
+    /**
+     * 比对两个 SHA-256 十六进制摘要，**忽略大小写与首尾空白**。
+     *
+     * 一边是 GitHub 返回的小写 `sha256:...`，另一边是本地 `toHex()` 产出的大写串 ——
+     * 2.13.0/2.13.1 里直接拿大小写不同的两串比 `!=`，导致下载完的包永远被判「已被篡改」。
+     * 任一侧为空时返回 true（没有摘要可比，交给后面签名 + 版本号两道关）。
+     */
+    fun digestMatches(expectedHex: String?, actualHex: String?): Boolean {
+        if (expectedHex.isNullOrBlank() || actualHex.isNullOrBlank()) return true
+        return expectedHex.trim().equals(actualHex.trim(), ignoreCase = true)
     }
 
     /** 字节数转成人看的大小：8.0 MB */

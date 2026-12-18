@@ -102,8 +102,9 @@ object ApkInstaller {
 
         candidate.digest?.takeIf { it.startsWith("sha256:", ignoreCase = true) }?.let { d ->
             val expected = d.substringAfter(':').trim().lowercase()
-            val actual = sha256Of(file)
-            if (expected.isNotEmpty() && actual != expected) {
+            // toHex() 产出大写十六进制，必须忽略大小写比较（2.13.0/2.13.1 就是这里把好包判成了篡改）
+            val actual = sha256Of(file).lowercase()
+            if (expected.isNotEmpty() && !AppUpdate.digestMatches(expected, actual)) {
                 file.delete()
                 error("校验失败：安装包已被篡改或不完整，请重试")
             }
