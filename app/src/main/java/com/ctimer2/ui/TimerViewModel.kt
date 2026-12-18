@@ -155,7 +155,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- 打乱公式（csTimer 风格 random-move） ----
-    // 带历史，轮盘可以前后翻：下一条 = 更新的，上一条 = 更早的
+    // 带历史，轮盘可以前后翻：下一个 = 更新的一条（翻到最新后再按就生成新的），上一个 = 更早的一条
     private val scrambleHistory = mutableStateListOf(Scramble.generate())
 
     /** 当前显示历史里的第几条，0 = 最新 */
@@ -169,20 +169,41 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     /** 历史里可翻的条数 */
     val scrambleHistorySize: Int get() = scrambleHistory.size
 
+    /** 当前位置，形如「3/12」，给提示条用 */
+    val scramblePosition: String get() = "${scrambleIndex + 1}/$scrambleHistorySize"
+
+    /** 生成一条新打乱并插到最前（停表后自动调用，也可由「下一个打乱」触发） */
     fun refreshScramble() {
         scrambleHistory.add(0, Scramble.generate())
-        while (scrambleHistory.size > 60) scrambleHistory.removeAt(scrambleHistory.lastIndex)
+        while (scrambleHistory.size > MAX_SCRAMBLE_HISTORY) {
+            scrambleHistory.removeAt(scrambleHistory.lastIndex)
+        }
         scrambleIndex = 0
     }
 
-    /** 轮盘：往前翻到更早的一条打乱 */
-    fun scramblePrev() {
-        if (scrambleIndex < scrambleHistory.lastIndex) scrambleIndex += 1
+    /**
+     * 轮盘「上一个打乱」：往回翻一条更早的公式。
+     * 已经在最早一条时返回 false —— 让调用方给个提示，而不是按了毫无反应。
+     */
+    fun scramblePrev(): Boolean {
+        if (scrambleIndex >= scrambleHistory.lastIndex) return false
+        scrambleIndex += 1
+        return true
     }
 
-    /** 轮盘：回到更新的一条打乱 */
-    fun scrambleNext() {
-        if (scrambleIndex > 0) scrambleIndex -= 1
+    /**
+     * 轮盘「下一个打乱」：先回到更新的一条；已经是最新时直接生成一条全新的。
+     *
+     * 以前这里只有 `if (index > 0) index--`，默认状态（index = 0，也就是刚打开 App 或刚停表）
+     * 按下去什么都不发生，看起来就是个假按钮。现在保证每次按都有新公式。
+     */
+    fun scrambleNext(): Boolean {
+        if (scrambleIndex > 0) {
+            scrambleIndex -= 1
+        } else {
+            refreshScramble()
+        }
+        return true
     }
 
     // ---- 云端排行榜独立页面 ----
@@ -476,8 +497,14 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             WheelSlot.DELETE -> if (solves.isNotEmpty()) deleteCurrentSolve()
             WheelSlot.PREV_SCORE -> if (solves.isNotEmpty()) browsePrev()
             WheelSlot.NEXT_SCORE -> if (solves.isNotEmpty()) browseNext()
-            WheelSlot.NEXT_SCRAMBLE -> scrambleNext()
-            WheelSlot.PREV_SCRAMBLE -> scramblePrev()
+            WheelSlot.NEXT_SCRAMBLE -> {
+                scrambleNext()
+                showHint("打乱 ${scramblePosition}")
+            }
+            WheelSlot.PREV_SCRAMBLE -> {
+                if (scramblePrev()) showHint("打乱 ${scramblePosition}")
+                else showHint("已经是最早的一条打乱")
+            }
             else -> Unit
         }
         browseIndex = null
@@ -562,6 +589,17 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     fun applyPerfMode(mode: PerfMode) {
         perfMode = mode
         viewModelScope.launch { dataStore.setPerfMode(mode.name) }
+    }
+
+    // ---- 打乱公式：中文口诀开关 ----
+    /** true = 公式上方显示「上 勾 回 …」的中文口诀；false = 只显示标准字母 */
+    var scrambleHintOn by mutableStateOf(true)
+        private set
+
+    fun setScrambleHint(on: Boolean) {
+        if (scrambleHintOn == on) return
+        scrambleHintOn = on
+        viewModelScope.launch { dataStore.setScrambleHint(on) }
     }
 
     // ---- 材质 ----
@@ -835,6 +873,9 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val AUTO_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L
+
+        /** 打乱历史最多留多少条，够翻就行，别无限占内存 */
+        const val MAX_SCRAMBLE_HISTORY = 60
     }
 
     /**
@@ -1063,6 +1104,8 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             glassBlur = dataStore.glassBlur().first() ?: 18f
             val pm = dataStore.perfMode().first()
             perfMode = PerfMode.entries.firstOrNull { it.name == pm } ?: PerfMode.BALANCED
+            // 打乱口诀默认开（从没设置过 = true）
+            scrambleHintOn = dataStore.scrambleHint().first() ?: true
             bgBlur = dataStore.bgBlur().first() ?: 0f
 
             // 低端机自动降级：自动把「华丽」降成「中等」，模糊半径由 effective* 属性兜底限制

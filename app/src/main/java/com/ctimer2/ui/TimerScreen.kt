@@ -445,6 +445,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         glassBlur = vm.glassBlur,
                         bgBlur = vm.bgBlur,
                         perfMode = vm.perfMode,
+                        scrambleHintOn = vm.scrambleHintOn,
                         hintMessage = vm.hintMessage,
                         onPickBackground = {
                             pickBackground.launch(
@@ -458,6 +459,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         onGlassBlurChange = { vm.applyGlassBlur(it) },
                         onBgBlurChange = { vm.applyBgBlur(it) },
                         onSelectPerfMode = { vm.applyPerfMode(it) },
+                        onSetScrambleHint = { vm.setScrambleHint(it) },
                         onExport = {
                             scope.launch {
                                 exportScores.launch("ctimer2_scores.json")
@@ -485,7 +487,6 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                 onOpen = { vm.openDrawer() },
                 onOpenSummary = { vm.toggleSummaryPage() },
                 onOpenLeaderboard = { vm.toggleLeaderboardPage() },
-                onResetCards = { vm.resetCardOffsets() },
                 onImport = { launchImport() },
                 onOpenSettings = { vm.toggleSettingsPage() },
                 onOpenUser = { vm.toggleUserPage() }
@@ -759,22 +760,26 @@ private fun NormalPage(
                         .widthIn(max = 420.dp)
                         .padding(horizontal = 24.dp)
                 ) {
-                    Text(
-                        text = Scramble.toChinese(vm.scramble),
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 16.sp,
-                        lineHeight = 22.sp,
-                        textAlign = TextAlign.Center,
-                        color = DragonCatBlue.TextPrimary
-                    )
-                    Spacer(Modifier.height(4.dp))
+                    if (vm.scrambleHintOn) {
+                        Text(
+                            text = Scramble.toChinese(vm.scramble),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            textAlign = TextAlign.Center,
+                            color = DragonCatBlue.TextPrimary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                    } else {
+                        Spacer(Modifier.height(2.dp))
+                    }
                     Text(
                         text = vm.scramble,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
+                        fontSize = if (vm.scrambleHintOn) 11.sp else 14.sp,
+                        lineHeight = if (vm.scrambleHintOn) 15.sp else 20.sp,
                         textAlign = TextAlign.Center,
-                        color = DragonCatBlue.TextSecondary
+                        color = if (vm.scrambleHintOn) DragonCatBlue.TextSecondary else DragonCatBlue.TextPrimary
                     )
                 }
             }

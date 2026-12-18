@@ -63,6 +63,7 @@ fun SettingsPage(
     glassBlur: Float,
     bgBlur: Float,
     perfMode: PerfMode,
+    scrambleHintOn: Boolean,
     hintMessage: String?,
     onPickBackground: () -> Unit,
     onClearBackground: () -> Unit,
@@ -72,6 +73,7 @@ fun SettingsPage(
     onGlassBlurChange: (Float) -> Unit,
     onBgBlurChange: (Float) -> Unit,
     onSelectPerfMode: (PerfMode) -> Unit,
+    onSetScrambleHint: (Boolean) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit,
@@ -180,6 +182,8 @@ fun SettingsPage(
                     SettingsTab.FEATURES -> FeaturesSection(
                         perfMode = perfMode,
                         onSelectPerfMode = onSelectPerfMode,
+                        scrambleHintOn = scrambleHintOn,
+                        onSetScrambleHint = onSetScrambleHint,
                         onExport = onExport,
                         onImport = onImport,
                         onResetCards = onResetCards
@@ -389,6 +393,8 @@ private fun AppearanceSection(
 private fun FeaturesSection(
     perfMode: PerfMode,
     onSelectPerfMode: (PerfMode) -> Unit,
+    scrambleHintOn: Boolean,
+    onSetScrambleHint: (Boolean) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit
@@ -409,6 +415,26 @@ private fun FeaturesSection(
         Spacer(Modifier.height(6.dp))
         Text(
             text = "调低档位会关掉背景取景模糊与边缘呼吸高光，动画只保留最短淡入 —— 老机型或发热时选「低」最稳。",
+            fontSize = 10.sp,
+            color = DragonCatBlue.TextSecondary,
+            lineHeight = 14.sp
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+    SectionTitle("打乱公式")
+    SettingsCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceChip(text = "中文口诀", selected = scrambleHintOn, onClick = { onSetScrambleHint(true) })
+            ChoiceChip(text = "关闭", selected = !scrambleHintOn, onClick = { onSetScrambleHint(false) })
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = if (scrambleHintOn) {
+                "公式上方显示「上 勾 回 …」这类中文口诀，下面那行才是标准字母。"
+            } else {
+                "只显示标准字母公式，字号会自动放大一些。"
+            },
             fontSize = 10.sp,
             color = DragonCatBlue.TextSecondary,
             lineHeight = 14.sp

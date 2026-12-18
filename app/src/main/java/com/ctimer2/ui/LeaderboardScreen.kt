@@ -311,7 +311,9 @@ fun LeaderboardScreen(
                     ) {
                         itemsIndexed(
                             items = visibleScores,
-                            key = { _, s -> s.key }
+                            // issueNumber 天然唯一。以前用 user|session|timestamp 拼串，
+                            // 一旦云端有重复上传就会 key 撞车，整页直接抛异常闪退。
+                            key = { _, s -> "issue-${s.issueNumber}" }
                         ) { index, score ->
                             ScoreGridCard(
                                 rank = index + 1,

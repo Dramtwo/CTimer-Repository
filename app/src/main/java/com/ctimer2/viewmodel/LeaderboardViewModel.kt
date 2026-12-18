@@ -6,6 +6,7 @@ import com.ctimer2.network.GitHubRepository
 import com.ctimer2.network.NetworkErrors
 import com.ctimer2.network.RemoteScore
 import com.ctimer2.network.ScorePayload
+import com.ctimer2.network.TokenStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,16 +87,33 @@ class LeaderboardViewModel : ViewModel() {
     fun refresh() {
         // 连点 / 上传后自动刷新与手动刷新撞车时，不并发发两次请求
         if (refreshJob?.isActive == true) return
+        // 没有访问令牌：一个请求都别发。
+        // 以前会直接进网络层，拦截器抛异常、页面只剩一行看不懂的「拉取失败」；
+        // 现在把状态显式摆出来，用户知道该去填令牌，而不是对着空页面反复点。
+        if (!TokenStore.isConfigured) {
+            _state.update {
+                it.copy(
+                    loading = false,
+                    scores = emptyList(),
+                    selectedUser = null,
+                    message = null,
+                    error = "未配置云端访问令牌：请到「用户中心 → 云端访问令牌」粘贴一次"
+                )
+            }
+            return
+        }
         _state.update { it.copy(loading = true, error = null) }
         refreshJob = viewModelScope.launch {
             try {
                 val list = withContext(Dispatchers.IO) { GitHubRepository.fetchScores(null) }
+                // Issue 编号是唯一的；再 distinct 一次，避免脏数据让 LazyGrid 的 key 重复而崩
+                val clean = list.distinctBy { it.issueNumber }.sortedBy { s -> s.timeMs }
                 _state.update {
                     it.copy(
-                        scores = list.sortedBy { s -> s.timeMs },
+                        scores = clean,
                         loading = false,
                         error = null,
-                        message = if (list.isEmpty()) "云端暂无成绩" else null
+                        message = if (clean.isEmpty()) "云端暂无成绩" else null
                     )
                 }
             } catch (e: IOException) {
@@ -121,6 +139,10 @@ class LeaderboardViewModel : ViewModel() {
 
     /** 手动上传一条成绩（秒数由输入框给出，例如 12.34） */
     fun upload(secondsText: String, session: String, userName: String? = null) {
+        if (!TokenStore.isConfigured) {
+            _state.update { it.copy(error = "未配置云端访问令牌：请到「用户中心 → 云端访问令牌」粘贴一次") }
+            return
+        }
         val parsed = secondsText.trim().toDoubleOrNull()
         if (parsed == null || parsed <= 0) {
             _state.update { it.copy(error = "成绩格式不对，请输入例如 12.34") }

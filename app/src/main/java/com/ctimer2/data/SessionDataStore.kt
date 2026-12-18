@@ -199,6 +199,16 @@ class SessionDataStore(private val context: Context) {
         context.dataStore.edit { it[KEY_CHANGELOG_MUTED] = value }
     }
 
+    // ---- 打乱公式：是否显示中文口诀（"上勾回"这类） ----
+    private val KEY_SCRAMBLE_HINT = booleanPreferencesKey("scramble_hint")
+
+    /** null = 从没设置过（默认开启） */
+    fun scrambleHint(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_SCRAMBLE_HINT] }
+
+    suspend fun setScrambleHint(on: Boolean) {
+        context.dataStore.edit { it[KEY_SCRAMBLE_HINT] = on }
+    }
+
     suspend fun setPerfMode(name: String) {
         context.dataStore.edit { it[KEY_PERF_MODE] = name }
     }

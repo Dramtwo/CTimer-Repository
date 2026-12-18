@@ -28,15 +28,14 @@ import com.ctimer2.ui.theme.DragonCatBlue
 
 /**
  * 左侧竖直侧栏（56dp 宽，便于点击）。
- * 从上到下：秒表（打开抽屉）→ 成绩总评 → 公式速记 → … → 重置卡片位置。
- * 排序切换已移到成绩卡片顶部，此处不再重复。
+ * 从上到下：秒表（打开抽屉）→ 成绩总评 → 云端排行 → 导入 → 设置 → 用户中心。
+ * 「重置卡片位置」已挪到 设置 → 功能 → 布局，侧栏不再重复放一个容易误触的按钮。
  */
 @Composable
 fun DrawerSideBar(
     onOpen: () -> Unit,
     onOpenSummary: () -> Unit,
     onOpenLeaderboard: () -> Unit,
-    onResetCards: () -> Unit,
     onImport: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenUser: () -> Unit,
@@ -49,12 +48,12 @@ fun DrawerSideBar(
         shape = RectangleShape,
         tintAlphaShift = 0.1f
     ) {
-        // 侧栏共 7 个图标（秒表 + 总评 / 云端 2 个功能 + 重置/导入/设置 + 用户），
+        // 侧栏共 6 个图标（秒表 + 总评 / 云端 2 个功能 + 导入/设置 + 用户），
         // 横屏矮屏按可用高度自动缩小格子，保证最底部的用户图标永远不会被挤出屏幕。
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // 固定占用：上下 padding 16 + 秒表下方分隔 21 + 图标间隙 20
             val fixed = 16.dp + 21.dp + 20.dp
-            val perCell = (maxHeight - fixed) / 7
+            val perCell = (maxHeight - fixed) / 6
             val cell = perCell.coerceIn(26.dp, 44.dp)
             val gap = if (cell >= 38.dp) 4.dp else 2.dp
             val iconSize = if (cell >= 34.dp) 22.dp else 19.dp
@@ -81,9 +80,7 @@ fun DrawerSideBar(
 
                 Spacer(Modifier.weight(1f))
 
-                // 底部四项：重置卡片位置 → 导入 → 设置 → 用户中心
-                IconCell(onClick = onResetCards, cell = cell, iconSize = iconSize) { IconReset(iconSize = iconSize) }
-                Spacer(Modifier.height(gap))
+                // 底部三项：导入 → 设置 → 用户中心（重置卡片位置已移到设置页）
                 IconCell(onClick = onImport, cell = cell, iconSize = iconSize) { IconImport(iconSize = iconSize) }
                 Spacer(Modifier.height(gap))
                 IconCell(onClick = onOpenSettings, cell = cell, iconSize = iconSize) { IconSettings(iconSize = iconSize) }
