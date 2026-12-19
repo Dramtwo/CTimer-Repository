@@ -5,6 +5,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -31,12 +43,7 @@ import com.ctimer2.ui.SidebarItem
 import com.ctimer2.ui.TimerState
 import com.ctimer2.ui.TimerViewModel
 import com.ctimer2.ui.UpdateState
-import com.ctimer2.ui.UserScreen
-import com.ctimer2.ui.LeaderboardScreen
-import com.ctimer2.ui.components.ChangelogDialog
-import com.ctimer2.ui.components.OnboardingCard
 import com.ctimer2.ui.components.SidebarIcon
-import com.ctimer2.ui.components.UpdateDialog
 import com.ctimer2.ui.theme.GlassMode
 import com.ctimer2.ui.theme.GlassStyle
 import com.ctimer2.ui.theme.LocalGlass
@@ -215,67 +222,89 @@ fun NativeTimerScreen(vm: TimerViewModel) {
                             }
                         }
                 ) {
-                    when (page) {
-                        NativePage.TIMER -> NativeTimerPage(
-                            vm = vm,
-                            isRunning = isRunning,
-                            onOpenDrawer = { vm.openDrawer() },
-                            onImport = launchImport
-                        )
+                    // 原生生页面切换动画：进入页从右侧轻推入 + 淡入，退出页向左淡出
+                    // （设置里关闭「界面动画」或性能档位为省电时，退化为纯淡入淡出）
+                    AnimatedContent(
+                        targetState = page,
+                        transitionSpec = {
+                            val animate = vm.animationsEnabled && vm.perfMode != PerfMode.LOW
+                            if (!animate) {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                            } else {
+                                val forward = targetState.ordinal > initialState.ordinal
+                                val enterSpec = tween<androidx.compose.ui.unit.IntOffset>(280, easing = FastOutSlowInEasing)
+                                val exitSpec = tween<androidx.compose.ui.unit.IntOffset>(220, easing = FastOutSlowInEasing)
+                                val dir = if (forward) 1 else -1
+                                (slideInHorizontally(enterSpec) { w -> dir * (w / 7) } +
+                                    fadeIn(tween<Float>(220, easing = FastOutSlowInEasing))) togetherWith
+                                    (slideOutHorizontally(exitSpec) { w -> -dir * (w / 10) } +
+                                        fadeOut(tween<Float>(140, easing = FastOutSlowInEasing)))
+                            }
+                        },
+                        label = "nativePage"
+                    ) { p ->
+                        when (p) {
+                            NativePage.TIMER -> NativeTimerPage(
+                                vm = vm,
+                                isRunning = isRunning,
+                                onOpenDrawer = { vm.openDrawer() },
+                                onImport = launchImport
+                            )
 
-                        NativePage.SETTINGS -> NativeSettingsScreen(
-                            vm = vm,
-                            onBack = { vm.closeSettingsPage() },
-                            onPickBackground = {
-                                pickBackground.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            onClearBackground = { vm.clearCustomBackground() },
-                            onExport = { scope.launch { exportScores.launch("ctimer2_scores.json") } },
-                            onImport = launchImport,
-                            onCheckUpdate = { vm.checkForUpdate(manual = true) }
-                        )
+                            NativePage.SETTINGS -> NativeSettingsScreen(
+                                vm = vm,
+                                onBack = { vm.closeSettingsPage() },
+                                onPickBackground = {
+                                    pickBackground.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onClearBackground = { vm.clearCustomBackground() },
+                                onExport = { scope.launch { exportScores.launch("ctimer2_scores.json") } },
+                                onImport = launchImport,
+                                onCheckUpdate = { vm.checkForUpdate(manual = true) }
+                            )
 
-                        NativePage.SUMMARY -> NativeSummaryScreen(
-                            vm = vm,
-                            onBack = { vm.closeSummaryPage() }
-                        )
+                            NativePage.SUMMARY -> NativeSummaryScreen(
+                                vm = vm,
+                                onBack = { vm.closeSummaryPage() }
+                            )
 
-                        NativePage.LEADERBOARD -> LeaderboardScreen(
-                            defaultSession = vm.currentSessionName,
-                            userName = vm.userName,
-                            onBack = { vm.closeLeaderboardPage() }
-                        )
+                            NativePage.LEADERBOARD -> NativeLeaderboardScreen(
+                                defaultSession = vm.currentSessionName,
+                                userName = vm.userName,
+                                onBack = { vm.closeLeaderboardPage() }
+                            )
 
-                        NativePage.USER -> UserScreen(
-                            userName = vm.userName,
-                            syncing = vm.cloudSyncing,
-                            cloudStatus = vm.cloudStatus,
-                            hasToken = vm.hasGithubToken,
-                            hasBuiltInToken = vm.hasBuiltInToken,
-                            onLogin = { vm.applyUserName(it) },
-                            onLogout = { vm.logout() },
-                            onSaveToken = { vm.saveGithubToken(it) },
-                            onClearToken = { vm.clearGithubToken() },
-                            onBack = { vm.closeUserPage() }
-                        )
+                            NativePage.USER -> NativeUserScreen(
+                                userName = vm.userName,
+                                syncing = vm.cloudSyncing,
+                                cloudStatus = vm.cloudStatus,
+                                hasToken = vm.hasGithubToken,
+                                hasBuiltInToken = vm.hasBuiltInToken,
+                                onLogin = { vm.applyUserName(it) },
+                                onLogout = { vm.logout() },
+                                onSaveToken = { vm.saveGithubToken(it) },
+                                onClearToken = { vm.clearGithubToken() },
+                                onBack = { vm.closeUserPage() }
+                            )
+                        }
                     }
 
-                    // ---- 覆盖层：首次引导 / 更新日志 / 应用内更新 ----
+                    // ---- 覆盖层：首次引导 / 更新日志 / 应用内更新（全部原生 Material 组件）----
                     if (vm.onboardingVisible) {
-                        OnboardingCard(onCreate = { vm.completeOnboarding(it) })
+                        NativeOnboarding(onCreate = { vm.completeOnboarding(it) })
                     }
                     val entry = vm.changelogEntry
                     if (vm.changelogOpen && entry != null) {
-                        ChangelogDialog(
+                        NativeChangelogDialog(
                             entry = entry,
                             onConfirm = { vm.dismissChangelog(never = false) },
                             onMute = { vm.dismissChangelog(never = true) }
                         )
                     }
                     if (vm.updateDialogOpen && vm.updateState !is UpdateState.Idle) {
-                        UpdateDialog(
+                        NativeUpdateDialog(
                             state = vm.updateState,
                             currentVersion = vm.versionName,
                             onDownload = { vm.downloadUpdate() },
@@ -356,7 +385,13 @@ internal fun NativeTimerPage(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                if (!isRunning) {
+                // 打乱公式区：计时开始时淡出下滑，停表后淡入上浮；新公式切换用淡入过渡
+                AnimatedVisibility(
+                    visible = !isRunning,
+                    enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        expandVertically(tween(240, easing = FastOutSlowInEasing)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(140))
+                ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
@@ -401,13 +436,17 @@ internal fun NativeTimerPage(
                 }
 
                 val notice = vm.hintMessage ?: vm.cloudUploadHint
-                if (!notice.isNullOrBlank()) {
-                    Spacer(Modifier.height(10.dp))
+                AnimatedVisibility(
+                    visible = !notice.isNullOrBlank(),
+                    enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(160))
+                ) {
                     Text(
-                        text = notice,
+                        text = notice.orEmpty(),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.primary,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 10.dp)
                     )
                 }
             }
@@ -428,12 +467,17 @@ private fun NativeTimerDisplay(vm: TimerViewModel, isRunning: Boolean) {
         if (!isRunning) displayText = vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
     }
     val state = vm.timerState
-    val color = when (state) {
-        TimerState.RUNNING -> MaterialTheme.colorScheme.primary
-        TimerState.HOLDING -> Color(0xFFD9781A)
-        TimerState.READY -> Color(0xFF2E9D5A)
-        TimerState.IDLE -> MaterialTheme.colorScheme.onBackground
-    }
+    // 状态色平滑过渡：待机深色 → 按住橙 → 就绪绿 → 计时主色
+    val color by animateColorAsState(
+        targetValue = when (state) {
+            TimerState.RUNNING -> MaterialTheme.colorScheme.primary
+            TimerState.HOLDING -> Color(0xFFD9781A)
+            TimerState.READY -> Color(0xFF2E9D5A)
+            TimerState.IDLE -> MaterialTheme.colorScheme.onBackground
+        },
+        animationSpec = tween(180),
+        label = "nativeTimerColor"
+    )
     val shown = if (isRunning && vm.hideRunningTime) "• • •" else displayText
     Text(
         text = shown,

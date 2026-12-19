@@ -46,8 +46,8 @@ android {
         // 这样在 Android 15/16 内核的容器里不会强制 edge-to-edge、16KB page 等新行为，
         // 老容器（Android 12/13）也不会因为 targetSdk 过高被判为不兼容。
         targetSdk = 34
-        versionCode = 38
-        versionName = "2.13.3"
+        versionCode = 39
+        versionName = "2.13.4"
 
         // 默认不注入 Token：公开分发的包不含任何凭证，云端功能由用户在 App 内填一次。
         // 自用构建用 `-PwithToken=true` 才把 local.properties 里的 github.token 编进去。

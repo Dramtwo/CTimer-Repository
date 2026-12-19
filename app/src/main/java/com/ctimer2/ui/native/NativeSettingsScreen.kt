@@ -26,7 +26,6 @@ import com.ctimer2.ui.FontPalette
 import com.ctimer2.ui.SidebarItem
 import com.ctimer2.ui.TimerViewModel
 import com.ctimer2.ui.UiStyle
-import com.ctimer2.ui.components.SummaryCard
 import com.ctimer2.ui.theme.GlassMode
 import com.ctimer2.ui.theme.PerfMode
 
@@ -355,62 +354,6 @@ internal fun NativeSettingsScreen(
     }
 }
 
-// ---------------- 原生总评页 ----------------
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun NativeSummaryScreen(vm: TimerViewModel, onBack: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val summary = vm.summary()
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("成绩总评")
-                        Text(
-                            text = vm.currentSessionName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Text("←", fontSize = 20.sp) }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = scheme.surface,
-                    titleContentColor = scheme.onSurface
-                )
-            )
-        },
-        containerColor = scheme.background
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
-        ) {
-            // 复用同一张统计卡（材质被压成实色，不会再出现玻璃）
-            SummaryCard(summary = summary, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = when {
-                    summary.count == 0 -> "还没有成绩，先去测几把吧。"
-                    summary.count < 5 -> "成绩还少，近 5 次平均和进步率要再多测几条才准。"
-                    summary.consistencyScore >= 80 -> "稳定性很好，节奏控制得不错。"
-                    summary.consistencyScore >= 60 -> "稳定性中等，注意别忽快忽慢。"
-                    else -> "波动偏大，可以先放慢速度求稳再提速。"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
 // ---------------- 原生设置页的小组件 ----------------
 
 @Composable
@@ -467,8 +410,7 @@ private fun NativeSliderRow(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit
 ) {
-    var dragValue by remember { mutableStateOf<Float?>(null) }
-    val shown = dragValue ?: value
+    // 全局实时生效：拖动每一格都写回 ViewModel（两个主题共用同一份值，落盘由 VM 防抖）
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = label,
@@ -476,17 +418,13 @@ private fun NativeSliderRow(
             modifier = Modifier.width(64.dp)
         )
         Slider(
-            value = shown,
-            onValueChange = { dragValue = it },
-            onValueChangeFinished = {
-                dragValue?.let(onChange)
-                dragValue = null
-            },
+            value = value,
+            onValueChange = onChange,
             valueRange = range,
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = "${shown.toInt()}dp",
+            text = "${value.toInt()}dp",
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.width(42.dp)
         )

@@ -764,14 +764,28 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dataStore.setGlassMode(mode.name) }
     }
 
-    fun applyGlassBlur(value: Float) {
-        glassBlur = value
-        viewModelScope.launch { dataStore.setGlassBlur(value) }
+    /** 模糊滑块的落盘任务：拖动时每帧都会改全局状态，写盘做 300ms 防抖，松手后才真正落盘 */
+    private var blurPersistJob: Job? = null
+
+    private fun scheduleBlurPersist() {
+        blurPersistJob?.cancel()
+        blurPersistJob = viewModelScope.launch {
+            delay(300)
+            dataStore.setGlassBlur(glassBlur)
+            dataStore.setBgBlur(bgBlur)
+        }
     }
 
+    /** 面板模糊：拖动即全局生效（两个主题共用同一状态），落盘防抖 */
+    fun applyGlassBlur(value: Float) {
+        glassBlur = value
+        scheduleBlurPersist()
+    }
+
+    /** 背景模糊：拖动即全局生效，落盘防抖 */
     fun applyBgBlur(value: Float) {
         bgBlur = value
-        viewModelScope.launch { dataStore.setBgBlur(value) }
+        scheduleBlurPersist()
     }
 
     /** 供 CompositionLocal 用的材质样式 */
