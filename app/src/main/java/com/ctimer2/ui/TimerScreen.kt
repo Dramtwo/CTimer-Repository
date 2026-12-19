@@ -49,6 +49,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -72,6 +73,7 @@ import com.ctimer2.ui.theme.buildGlassBackdrop
 import com.ctimer2.ui.theme.GlassBackdrop
 import com.ctimer2.ui.theme.LocalBackgroundSpec
 import com.ctimer2.ui.theme.BackgroundSpec
+import com.ctimer2.ui.native.NativeTimerScreen
 import com.ctimer2.util.BackgroundStore
 import com.ctimer2.util.InputDevices
 import com.ctimer2.util.Scramble
@@ -90,8 +92,21 @@ private data class ReadyBackground(val version: Int, val bitmap: androidx.compos
 
 @Composable
 fun TimerScreen(vm: TimerViewModel = viewModel()) {
+    // 主题风格：原生安卓 Material 3 风格走另一套界面（NativeTimerScreen）
+    if (vm.uiStyle == com.ctimer2.ui.UiStyle.NATIVE) {
+        NativeTimerScreen(vm)
+        return
+    }
     val state = vm.timerState
     val isRunning = state == TimerState.RUNNING
+
+    // 计时中保持屏幕常亮（可在设置里关闭）
+    val view = LocalView.current
+    val keepOn = vm.keepScreenOn && isRunning
+    DisposableEffect(keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
+    }
     val drawerOpen = vm.drawerOpen
     val menuOpen = vm.actionMenuOpen
     val summaryOpen = vm.summaryPageOpen
@@ -446,6 +461,16 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         bgBlur = vm.bgBlur,
                         perfMode = vm.perfMode,
                         scrambleHintOn = vm.scrambleHintOn,
+                        uiStyle = vm.uiStyle,
+                        nativeDark = vm.nativeDark,
+                        sidebarEntries = vm.sidebarEntries,
+                        showMillis = vm.showMillis,
+                        autoNextScramble = vm.autoNextScramble,
+                        hideRunningTime = vm.hideRunningTime,
+                        keepScreenOn = vm.keepScreenOn,
+                        soundCue = vm.soundCue,
+                        vibrateCue = vm.vibrateCue,
+                        holdDelayMs = vm.holdDelayMs,
                         hintMessage = vm.hintMessage,
                         onPickBackground = {
                             pickBackground.launch(
@@ -460,6 +485,18 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         onBgBlurChange = { vm.applyBgBlur(it) },
                         onSelectPerfMode = { vm.applyPerfMode(it) },
                         onSetScrambleHint = { vm.setScrambleHint(it) },
+                        onSelectUiStyle = { vm.applyUiStyle(it) },
+                        onSetNativeDark = { vm.updateNativeDark(it) },
+                        onMoveSidebar = { index, delta -> vm.moveSidebarItem(index, delta) },
+                        onSetSidebarVisible = { item, visible -> vm.setSidebarVisible(item, visible) },
+                        onResetSidebar = { vm.resetSidebarConfig() },
+                        onSetShowMillis = { vm.updateShowMillis(it) },
+                        onSetAutoNextScramble = { vm.updateAutoNextScramble(it) },
+                        onSetHideRunningTime = { vm.updateHideRunningTime(it) },
+                        onSetKeepScreenOn = { vm.updateKeepScreenOn(it) },
+                        onSetSoundCue = { vm.updateSoundCue(it) },
+                        onSetVibrateCue = { vm.updateVibrateCue(it) },
+                        onSetHoldDelayMs = { vm.updateHoldDelayMs(it) },
                         onExport = {
                             scope.launch {
                                 exportScores.launch("ctimer2_scores.json")
@@ -485,11 +522,16 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
         ) {
             DrawerSideBar(
                 onOpen = { vm.openDrawer() },
-                onOpenSummary = { vm.toggleSummaryPage() },
-                onOpenLeaderboard = { vm.toggleLeaderboardPage() },
-                onImport = { launchImport() },
-                onOpenSettings = { vm.toggleSettingsPage() },
-                onOpenUser = { vm.toggleUserPage() }
+                entries = vm.sidebarEntries,
+                onItemClick = { item ->
+                    when (item) {
+                        SidebarItem.SUMMARY -> vm.toggleSummaryPage()
+                        SidebarItem.LEADERBOARD -> vm.toggleLeaderboardPage()
+                        SidebarItem.IMPORT -> launchImport()
+                        SidebarItem.SETTINGS -> vm.toggleSettingsPage()
+                        SidebarItem.USER -> vm.toggleUserPage()
+                    }
+                }
             )
         }
 
@@ -657,9 +699,11 @@ private fun LiveTimerDisplay(
             displayText = vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
         }
     }
-    val shownText = if (menuOpen) {
-        vm.browsedSolve()?.let { Stats.format(it.timeMs) } ?: displayText
-    } else displayText
+    val shownText = when {
+        menuOpen -> vm.browsedSolve()?.let { Stats.format(it.timeMs) } ?: displayText
+        isRunning && vm.hideRunningTime -> "• • •"
+        else -> displayText
+    }
     TimerDisplay(
         text = shownText,
         color = color,

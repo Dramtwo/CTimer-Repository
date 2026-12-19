@@ -26,6 +26,7 @@ import com.ctimer2.util.BackgroundStore
 import com.ctimer2.util.Scramble
 import com.ctimer2.util.ScoreBackup
 import com.ctimer2.util.Stats
+import com.ctimer2.util.TimeFormat
 import com.ctimer2.util.Summary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -602,6 +603,152 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dataStore.setScrambleHint(on) }
     }
 
+    // ---- 界面风格：毛玻璃（原有） / 原生安卓 Material ----
+    var uiStyle by mutableStateOf(UiStyle.GLASS)
+        private set
+
+    fun applyUiStyle(style: UiStyle) {
+        if (uiStyle == style) return
+        uiStyle = style
+        // 切到原生风格时顺手收起可能开着的抽屉/轮盘，避免残影
+        drawerOpen = false
+        cancelWheel()
+        viewModelScope.launch { dataStore.setUiStyle(style.name) }
+    }
+
+    // ---- 左侧栏自定义（顺序 + 显隐） ----
+    var sidebarEntries by mutableStateOf(SidebarConfig.DEFAULT)
+        private set
+
+    fun moveSidebarItem(from: Int, delta: Int) {
+        val next = SidebarConfig.move(sidebarEntries, from, delta)
+        if (next === sidebarEntries) return
+        sidebarEntries = next
+        persistSidebar()
+    }
+
+    fun setSidebarVisible(item: SidebarItem, visible: Boolean) {
+        val next = SidebarConfig.setVisible(sidebarEntries, item, visible)
+        if (next == sidebarEntries) return
+        sidebarEntries = next
+        persistSidebar()
+    }
+
+    /** 恢复默认侧栏：全部显示、默认顺序 */
+    fun resetSidebarConfig() {
+        sidebarEntries = SidebarConfig.DEFAULT
+        persistSidebar()
+    }
+
+    private fun persistSidebar() {
+        val encoded = SidebarConfig.encode(sidebarEntries)
+        viewModelScope.launch { dataStore.setSidebarConfig(encoded) }
+    }
+
+    // ---- 新增计时设置 ----
+    /** 显示到毫秒（12.345） / 百分之一秒（12.34） */
+    var showMillis by mutableStateOf(false)
+        private set
+    /** 停表后自动生成新打乱；关掉则保留当前打乱，方便重做同一个公式 */
+    var autoNextScramble by mutableStateOf(true)
+        private set
+    /** 计时过程中隐藏数字（专注模式） */
+    var hideRunningTime by mutableStateOf(false)
+        private set
+    /** 计时中保持屏幕常亮 */
+    var keepScreenOn by mutableStateOf(true)
+        private set
+    /** 停表时播放提示音 */
+    var soundCue by mutableStateOf(false)
+        private set
+    /** 停表时震动 */
+    var vibrateCue by mutableStateOf(false)
+        private set
+    /** 按住多久变绿可松开开始（毫秒） */
+    var holdDelayMs by mutableStateOf(400L)
+        private set
+    /** 原生安卓风格下的深色模式 */
+    var nativeDark by mutableStateOf(false)
+        private set
+
+    fun updateShowMillis(on: Boolean) {
+        if (showMillis == on) return
+        showMillis = on
+        TimeFormat.showMillis = on
+        viewModelScope.launch { dataStore.setShowMillis(on) }
+    }
+
+    fun updateAutoNextScramble(on: Boolean) {
+        if (autoNextScramble == on) return
+        autoNextScramble = on
+        viewModelScope.launch { dataStore.setAutoNextScramble(on) }
+    }
+
+    fun updateHideRunningTime(on: Boolean) {
+        if (hideRunningTime == on) return
+        hideRunningTime = on
+        viewModelScope.launch { dataStore.setHideRunningTime(on) }
+    }
+
+    fun updateKeepScreenOn(on: Boolean) {
+        if (keepScreenOn == on) return
+        keepScreenOn = on
+        viewModelScope.launch { dataStore.setKeepScreenOn(on) }
+    }
+
+    fun updateSoundCue(on: Boolean) {
+        if (soundCue == on) return
+        soundCue = on
+        viewModelScope.launch { dataStore.setSoundCue(on) }
+    }
+
+    fun updateVibrateCue(on: Boolean) {
+        if (vibrateCue == on) return
+        vibrateCue = on
+        viewModelScope.launch { dataStore.setVibrateCue(on) }
+    }
+
+    fun updateHoldDelayMs(ms: Long) {
+        val v = ms.coerceIn(100L, 1500L)
+        if (holdDelayMs == v) return
+        holdDelayMs = v
+        viewModelScope.launch { dataStore.setHoldDelayMs(v) }
+    }
+
+    fun updateNativeDark(on: Boolean) {
+        if (nativeDark == on) return
+        nativeDark = on
+        viewModelScope.launch { dataStore.setNativeDark(on) }
+    }
+
+    /** 停表提示音 / 震动（按设置开关执行，任何异常都吞掉，绝不能因为提示失败影响计时） */
+    private fun playStopCues() {
+        if (soundCue) runCatching {
+            val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70)
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+            viewModelScope.launch {
+                delay(260)
+                runCatching { tone.release() }
+            }
+        }
+        if (vibrateCue) runCatching {
+            val app = getApplication<Application>()
+            val vib = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                (app.getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE)
+                    as android.os.VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                app.getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                vib.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(60)
+            }
+        }
+    }
+
     // ---- 材质 ----
     var glassMode by mutableStateOf(GlassMode.SOLID)
         private set
@@ -1108,6 +1255,22 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             scrambleHintOn = dataStore.scrambleHint().first() ?: true
             bgBlur = dataStore.bgBlur().first() ?: 0f
 
+            // 界面风格 / 侧栏自定义
+            val us = dataStore.uiStyle().first()
+            uiStyle = UiStyle.entries.firstOrNull { it.name == us } ?: UiStyle.GLASS
+            sidebarEntries = SidebarConfig.decode(dataStore.sidebarConfig().first())
+
+            // 计时相关设置
+            showMillis = dataStore.showMillis().first() ?: false
+            TimeFormat.showMillis = showMillis
+            autoNextScramble = dataStore.autoNextScramble().first() ?: true
+            hideRunningTime = dataStore.hideRunningTime().first() ?: false
+            keepScreenOn = dataStore.keepScreenOn().first() ?: true
+            soundCue = dataStore.soundCue().first() ?: false
+            vibrateCue = dataStore.vibrateCue().first() ?: false
+            holdDelayMs = (dataStore.holdDelayMs().first() ?: 400L).coerceIn(100L, 1500L)
+            nativeDark = dataStore.nativeDark().first() ?: false
+
             // 低端机自动降级：自动把「华丽」降成「中等」，模糊半径由 effective* 属性兜底限制
             lowRamDevice = runCatching {
                 val am = getApplication<Application>()
@@ -1253,7 +1416,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         timerState = TimerState.HOLDING
         holdJob?.cancel()
         holdJob = viewModelScope.launch {
-            delay(400)
+            delay(holdDelayMs)
             if (timerState == TimerState.HOLDING) timerState = TimerState.READY
         }
     }
@@ -1301,8 +1464,9 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         val ms = (endNanos - startNanos) / 1_000_000
         timerState = TimerState.IDLE
         lastFinishedMs = ms
-        // 本次复原结束，换一条新打乱
-        refreshScramble()
+        // 本次复原结束：默认换一条新打乱；关掉「自动换新打乱」时保留当前公式方便重做
+        if (autoNextScramble) refreshScramble()
+        playStopCues()
 
         // 统一口径：变色与成就判定都跟「历史最佳」比（以前变色比的是上一条成绩，两个基准打架）
         val bestBefore = solves.minOfOrNull { it.timeMs }

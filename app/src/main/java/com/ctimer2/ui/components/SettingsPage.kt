@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ctimer2.ui.AppFont
 import com.ctimer2.ui.FontPalette
+import com.ctimer2.ui.SidebarEntry
+import com.ctimer2.ui.SidebarItem
+import com.ctimer2.ui.UiStyle
 import com.ctimer2.ui.theme.DragonCatBlue
 import com.ctimer2.ui.theme.GlassMode
 import com.ctimer2.ui.theme.PerfMode
@@ -64,6 +68,16 @@ fun SettingsPage(
     bgBlur: Float,
     perfMode: PerfMode,
     scrambleHintOn: Boolean,
+    uiStyle: UiStyle,
+    nativeDark: Boolean,
+    sidebarEntries: List<SidebarEntry>,
+    showMillis: Boolean,
+    autoNextScramble: Boolean,
+    hideRunningTime: Boolean,
+    keepScreenOn: Boolean,
+    soundCue: Boolean,
+    vibrateCue: Boolean,
+    holdDelayMs: Long,
     hintMessage: String?,
     onPickBackground: () -> Unit,
     onClearBackground: () -> Unit,
@@ -74,6 +88,18 @@ fun SettingsPage(
     onBgBlurChange: (Float) -> Unit,
     onSelectPerfMode: (PerfMode) -> Unit,
     onSetScrambleHint: (Boolean) -> Unit,
+    onSelectUiStyle: (UiStyle) -> Unit,
+    onSetNativeDark: (Boolean) -> Unit,
+    onMoveSidebar: (Int, Int) -> Unit,
+    onSetSidebarVisible: (SidebarItem, Boolean) -> Unit,
+    onResetSidebar: () -> Unit,
+    onSetShowMillis: (Boolean) -> Unit,
+    onSetAutoNextScramble: (Boolean) -> Unit,
+    onSetHideRunningTime: (Boolean) -> Unit,
+    onSetKeepScreenOn: (Boolean) -> Unit,
+    onSetSoundCue: (Boolean) -> Unit,
+    onSetVibrateCue: (Boolean) -> Unit,
+    onSetHoldDelayMs: (Long) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit,
@@ -170,13 +196,17 @@ fun SettingsPage(
                         glassMode = glassMode,
                         glassBlur = glassBlur,
                         bgBlur = bgBlur,
+                        uiStyle = uiStyle,
+                        nativeDark = nativeDark,
                         onPickBackground = onPickBackground,
                         onClearBackground = onClearBackground,
                         onSelectFont = onSelectFont,
                         onSelectPalette = onSelectPalette,
                         onSelectGlassMode = onSelectGlassMode,
                         onGlassBlurChange = onGlassBlurChange,
-                        onBgBlurChange = onBgBlurChange
+                        onBgBlurChange = onBgBlurChange,
+                        onSelectUiStyle = onSelectUiStyle,
+                        onSetNativeDark = onSetNativeDark
                     )
 
                     SettingsTab.FEATURES -> FeaturesSection(
@@ -184,6 +214,24 @@ fun SettingsPage(
                         onSelectPerfMode = onSelectPerfMode,
                         scrambleHintOn = scrambleHintOn,
                         onSetScrambleHint = onSetScrambleHint,
+                        sidebarEntries = sidebarEntries,
+                        showMillis = showMillis,
+                        autoNextScramble = autoNextScramble,
+                        hideRunningTime = hideRunningTime,
+                        keepScreenOn = keepScreenOn,
+                        soundCue = soundCue,
+                        vibrateCue = vibrateCue,
+                        holdDelayMs = holdDelayMs,
+                        onMoveSidebar = onMoveSidebar,
+                        onSetSidebarVisible = onSetSidebarVisible,
+                        onResetSidebar = onResetSidebar,
+                        onSetShowMillis = onSetShowMillis,
+                        onSetAutoNextScramble = onSetAutoNextScramble,
+                        onSetHideRunningTime = onSetHideRunningTime,
+                        onSetKeepScreenOn = onSetKeepScreenOn,
+                        onSetSoundCue = onSetSoundCue,
+                        onSetVibrateCue = onSetVibrateCue,
+                        onSetHoldDelayMs = onSetHoldDelayMs,
                         onExport = onExport,
                         onImport = onImport,
                         onResetCards = onResetCards
@@ -261,14 +309,46 @@ private fun AppearanceSection(
     glassMode: GlassMode,
     glassBlur: Float,
     bgBlur: Float,
+    uiStyle: UiStyle,
+    nativeDark: Boolean,
     onPickBackground: () -> Unit,
     onClearBackground: () -> Unit,
     onSelectFont: (AppFont) -> Unit,
     onSelectPalette: (FontPalette) -> Unit,
     onSelectGlassMode: (GlassMode) -> Unit,
     onGlassBlurChange: (Float) -> Unit,
-    onBgBlurChange: (Float) -> Unit
+    onBgBlurChange: (Float) -> Unit,
+    onSelectUiStyle: (UiStyle) -> Unit,
+    onSetNativeDark: (Boolean) -> Unit
 ) {
+    SectionTitle("主题风格")
+    SettingsCard {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UiStyle.entries.forEach { st ->
+                ChoiceChip(text = st.label, selected = st == uiStyle, onClick = { onSelectUiStyle(st) })
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(text = uiStyle.desc, fontSize = 11.sp, color = DragonCatBlue.PrimaryBlue, lineHeight = 15.sp)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "「原生安卓」= Material 3 原生组件风格（纯色表面、标准按钮 / 开关 / 滑块），更接近系统自带应用；选中后设置页本身也会换成原生样式。",
+            fontSize = 10.sp,
+            color = DragonCatBlue.TextSecondary,
+            lineHeight = 14.sp
+        )
+        if (uiStyle == UiStyle.NATIVE) {
+            Spacer(Modifier.height(8.dp))
+            SwitchRow(
+                label = "深色模式",
+                desc = "仅原生安卓风格生效：深色 Material 3 主题",
+                checked = nativeDark,
+                onChange = onSetNativeDark
+            )
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
     SectionTitle("背景图")
     SettingsCard {
         Text(
@@ -395,6 +475,24 @@ private fun FeaturesSection(
     onSelectPerfMode: (PerfMode) -> Unit,
     scrambleHintOn: Boolean,
     onSetScrambleHint: (Boolean) -> Unit,
+    sidebarEntries: List<SidebarEntry>,
+    showMillis: Boolean,
+    autoNextScramble: Boolean,
+    hideRunningTime: Boolean,
+    keepScreenOn: Boolean,
+    soundCue: Boolean,
+    vibrateCue: Boolean,
+    holdDelayMs: Long,
+    onMoveSidebar: (Int, Int) -> Unit,
+    onSetSidebarVisible: (SidebarItem, Boolean) -> Unit,
+    onResetSidebar: () -> Unit,
+    onSetShowMillis: (Boolean) -> Unit,
+    onSetAutoNextScramble: (Boolean) -> Unit,
+    onSetHideRunningTime: (Boolean) -> Unit,
+    onSetKeepScreenOn: (Boolean) -> Unit,
+    onSetSoundCue: (Boolean) -> Unit,
+    onSetVibrateCue: (Boolean) -> Unit,
+    onSetHoldDelayMs: (Long) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit
@@ -419,6 +517,103 @@ private fun FeaturesSection(
             color = DragonCatBlue.TextSecondary,
             lineHeight = 14.sp
         )
+    }
+
+    Spacer(Modifier.height(12.dp))
+    SectionTitle("计时")
+    SettingsCard {
+        Text("计时精度", fontSize = 11.sp, color = DragonCatBlue.TextPrimary)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChoiceChip(text = "0.01 秒", selected = !showMillis, onClick = { onSetShowMillis(false) })
+            ChoiceChip(text = "0.001 秒", selected = showMillis, onClick = { onSetShowMillis(true) })
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = if (showMillis) "显示到毫秒，例如 12.345（计时内部本来就按毫秒记录）" else "显示到百分之一秒，例如 12.34",
+            fontSize = 10.sp,
+            color = DragonCatBlue.TextSecondary
+        )
+
+        Spacer(Modifier.height(10.dp))
+        Text("按住多久变绿", fontSize = 11.sp, color = DragonCatBlue.TextPrimary)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HoldDelayOptions.forEach { (ms, label) ->
+                ChoiceChip(text = label, selected = holdDelayMs == ms, onClick = { onSetHoldDelayMs(ms) })
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text("按住计时区后要等多久变绿才能松手开始（松手前变绿，计时才准确）", fontSize = 10.sp, color = DragonCatBlue.TextSecondary)
+
+        Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            label = "停表后自动换新打乱",
+            desc = "关闭后停表仍保留当前公式，方便重做同一条打乱",
+            checked = autoNextScramble,
+            onChange = onSetAutoNextScramble
+        )
+        SwitchRow(
+            label = "计时中隐藏数字",
+            desc = "只看魔方不看表，停表后才显示成绩（专注模式）",
+            checked = hideRunningTime,
+            onChange = onSetHideRunningTime
+        )
+        SwitchRow(
+            label = "计时时屏幕常亮",
+            desc = "计时进行中不自动熄屏",
+            checked = keepScreenOn,
+            onChange = onSetKeepScreenOn
+        )
+        SwitchRow(
+            label = "停表提示音",
+            desc = "停表时「嘀」一声",
+            checked = soundCue,
+            onChange = onSetSoundCue
+        )
+        SwitchRow(
+            label = "停表震动",
+            desc = "停表时轻震一下（适合静音环境）",
+            checked = vibrateCue,
+            onChange = onSetVibrateCue
+        )
+    }
+
+    Spacer(Modifier.height(12.dp))
+    SectionTitle("侧栏")
+    SettingsCard {
+        Text(
+            text = "左侧栏图标（最上面的秒表固定）：可以调顺序、隐藏不常用的项。",
+            fontSize = 10.sp,
+            color = DragonCatBlue.TextSecondary,
+            lineHeight = 14.sp
+        )
+        Spacer(Modifier.height(8.dp))
+        sidebarEntries.forEachIndexed { index, entry ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = entry.item.label,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    color = if (entry.visible) DragonCatBlue.TextPrimary else DragonCatBlue.TextSecondary
+                )
+                MiniBtn(text = "↑", enabled = index > 0) { onMoveSidebar(index, -1) }
+                Spacer(Modifier.width(4.dp))
+                MiniBtn(text = "↓", enabled = index < sidebarEntries.lastIndex) { onMoveSidebar(index, 1) }
+                Spacer(Modifier.width(6.dp))
+                ChoiceChip(
+                    text = if (entry.visible) "显示" else "隐藏",
+                    selected = entry.visible,
+                    onClick = { onSetSidebarVisible(entry.item, !entry.visible) }
+                )
+            }
+            if (index < sidebarEntries.lastIndex) Spacer(Modifier.height(6.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        PillButton(text = "恢复默认侧栏", onClick = onResetSidebar)
     }
 
     Spacer(Modifier.height(12.dp))
@@ -627,6 +822,54 @@ private fun SliderRow(
             color = DragonCatBlue.TextSecondary,
             modifier = Modifier.width(38.dp),
             textAlign = TextAlign.End
+        )
+    }
+}
+
+/** 按住时长的可选项（毫秒 → 展示文案） */
+private val HoldDelayOptions = listOf(
+    250L to "0.25 秒",
+    400L to "0.4 秒",
+    600L to "0.6 秒",
+    800L to "0.8 秒"
+)
+
+@Composable
+private fun SwitchRow(
+    label: String,
+    desc: String? = null,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = label, fontSize = 12.sp, color = DragonCatBlue.TextPrimary)
+            if (!desc.isNullOrBlank()) {
+                Text(text = desc, fontSize = 10.sp, color = DragonCatBlue.TextSecondary, lineHeight = 13.sp)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun MiniBtn(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(DragonCatBlue.CardSurface)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            color = if (enabled) DragonCatBlue.TextPrimary else DragonCatBlue.TextSecondary.copy(alpha = 0.4f)
         )
     }
 }

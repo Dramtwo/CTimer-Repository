@@ -20,6 +20,19 @@ data class Summary(
 )
 
 /**
+ * 全局时间显示精度。
+ * - [showMillis] = false（默认）：12.34（两位小数，0.01 秒）
+ * - [showMillis] = true：12.345（三位小数，精确到毫秒）
+ *
+ * 用 @Volatile 全局开关而不是给每个调用点加参数：全工程几十处 `Stats.format(...)` 不用改签名，
+ * 切换设置后所有显示（主计时、成绩列表、总评、排行榜）一起变。
+ */
+object TimeFormat {
+    @Volatile
+    var showMillis: Boolean = false
+}
+
+/**
  * 统计工具：输入毫秒列表（按最新在前排序），返回秒。
  */
 object Stats {
@@ -45,6 +58,14 @@ object Stats {
      */
     fun format(ms: Long): String {
         val sec = ms / 1000
+        if (TimeFormat.showMillis) {
+            val millis = (ms % 1000).toInt()
+            return if (sec >= 60) {
+                String.format(Locale.US, "%d:%02d.%03d", sec / 60, sec % 60, millis)
+            } else {
+                String.format(Locale.US, "%d.%03d", sec, millis)
+            }
+        }
         val centis = ((ms % 1000) / 10).toInt()
         return if (sec >= 60) {
             val m = sec / 60

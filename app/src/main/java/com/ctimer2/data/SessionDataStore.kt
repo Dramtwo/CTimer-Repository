@@ -209,6 +209,49 @@ class SessionDataStore(private val context: Context) {
         context.dataStore.edit { it[KEY_SCRAMBLE_HINT] = on }
     }
 
+    // ---- 界面风格 / 侧栏自定义 ----
+    private val KEY_UI_STYLE = stringPreferencesKey("ui_style")
+    private val KEY_SIDEBAR_CONFIG = stringPreferencesKey("sidebar_config")
+
+    fun uiStyle(): Flow<String?> = context.dataStore.data.map { it[KEY_UI_STYLE] }
+    fun sidebarConfig(): Flow<String?> = context.dataStore.data.map { it[KEY_SIDEBAR_CONFIG] }
+
+    suspend fun setUiStyle(name: String) {
+        context.dataStore.edit { it[KEY_UI_STYLE] = name }
+    }
+
+    suspend fun setSidebarConfig(value: String) {
+        context.dataStore.edit { it[KEY_SIDEBAR_CONFIG] = value }
+    }
+
+    // ---- 计时相关设置 ----
+    private val KEY_SHOW_MILLIS = booleanPreferencesKey("show_millis")
+    private val KEY_AUTO_NEXT_SCRAMBLE = booleanPreferencesKey("auto_next_scramble")
+    private val KEY_HIDE_RUNNING_TIME = booleanPreferencesKey("hide_running_time")
+    private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+    private val KEY_SOUND_CUE = booleanPreferencesKey("sound_cue")
+    private val KEY_VIBRATE_CUE = booleanPreferencesKey("vibrate_cue")
+    private val KEY_HOLD_DELAY_MS = longPreferencesKey("hold_delay_ms")
+    private val KEY_NATIVE_DARK = booleanPreferencesKey("native_dark")
+
+    fun showMillis(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_SHOW_MILLIS] }
+    fun autoNextScramble(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_AUTO_NEXT_SCRAMBLE] }
+    fun hideRunningTime(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_HIDE_RUNNING_TIME] }
+    fun keepScreenOn(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_KEEP_SCREEN_ON] }
+    fun soundCue(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_SOUND_CUE] }
+    fun vibrateCue(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_VIBRATE_CUE] }
+    fun holdDelayMs(): Flow<Long?> = context.dataStore.data.map { it[KEY_HOLD_DELAY_MS] }
+    fun nativeDark(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_NATIVE_DARK] }
+
+    suspend fun setShowMillis(on: Boolean) { context.dataStore.edit { it[KEY_SHOW_MILLIS] = on } }
+    suspend fun setAutoNextScramble(on: Boolean) { context.dataStore.edit { it[KEY_AUTO_NEXT_SCRAMBLE] = on } }
+    suspend fun setHideRunningTime(on: Boolean) { context.dataStore.edit { it[KEY_HIDE_RUNNING_TIME] = on } }
+    suspend fun setKeepScreenOn(on: Boolean) { context.dataStore.edit { it[KEY_KEEP_SCREEN_ON] = on } }
+    suspend fun setSoundCue(on: Boolean) { context.dataStore.edit { it[KEY_SOUND_CUE] = on } }
+    suspend fun setVibrateCue(on: Boolean) { context.dataStore.edit { it[KEY_VIBRATE_CUE] = on } }
+    suspend fun setHoldDelayMs(ms: Long) { context.dataStore.edit { it[KEY_HOLD_DELAY_MS] = ms } }
+    suspend fun setNativeDark(on: Boolean) { context.dataStore.edit { it[KEY_NATIVE_DARK] = on } }
+
     suspend fun setPerfMode(name: String) {
         context.dataStore.edit { it[KEY_PERF_MODE] = name }
     }

@@ -23,24 +23,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import com.ctimer2.ui.ListViewMode
+import com.ctimer2.ui.SidebarEntry
+import com.ctimer2.ui.SidebarItem
 import com.ctimer2.ui.theme.DragonCatBlue
 
 /**
  * 左侧竖直侧栏（56dp 宽，便于点击）。
- * 从上到下：秒表（打开抽屉）→ 成绩总评 → 云端排行 → 导入 → 设置 → 用户中心。
- * 「重置卡片位置」已挪到 设置 → 功能 → 布局，侧栏不再重复放一个容易误触的按钮。
+ *
+ * 顶部「秒表」图标固定（点它打开列表抽屉）；下面的项目由用户在
+ * 「设置 → 功能 → 侧栏」里自定义：可以调整顺序、隐藏不常用的项。
+ * 默认顺序：成绩总评 → 云端排行 → 导入 → 设置 → 用户中心。
  */
 @Composable
 fun DrawerSideBar(
     onOpen: () -> Unit,
-    onOpenSummary: () -> Unit,
-    onOpenLeaderboard: () -> Unit,
-    onImport: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenUser: () -> Unit,
+    entries: List<SidebarEntry>,
+    onItemClick: (SidebarItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val visible = entries.filter { it.visible }
     FrostedGlass(
         modifier = modifier
             .width(56.dp)
@@ -48,14 +49,14 @@ fun DrawerSideBar(
         shape = RectangleShape,
         tintAlphaShift = 0.1f
     ) {
-        // 侧栏共 6 个图标（秒表 + 总评 / 云端 2 个功能 + 导入/设置 + 用户），
-        // 横屏矮屏按可用高度自动缩小格子，保证最底部的用户图标永远不会被挤出屏幕。
+        // 秒表 + 可见项共 (visible.size + 1) 个格子：
+        // 横屏矮屏按可用高度自动缩小格子，保证最底部的图标永远不会被挤出屏幕。
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // 固定占用：上下 padding 16 + 秒表下方分隔 21 + 图标间隙 20
-            val fixed = 16.dp + 21.dp + 20.dp
-            val perCell = (maxHeight - fixed) / 6
-            val cell = perCell.coerceIn(26.dp, 44.dp)
-            val gap = if (cell >= 38.dp) 4.dp else 2.dp
+            val count = visible.size + 1
+            // 固定占用：上下 padding 16 + 秒表下方分隔 21
+            val fixed = 16.dp + 21.dp
+            val gap = 3.dp
+            val cell = ((maxHeight - fixed) / count - gap).coerceIn(22.dp, 44.dp)
             val iconSize = if (cell >= 34.dp) 22.dp else 19.dp
 
             Column(
@@ -73,29 +74,32 @@ fun DrawerSideBar(
                 HLine()
                 Spacer(Modifier.height(8.dp))
 
-                IconCell(onClick = onOpenSummary, cell = cell, iconSize = iconSize) { IconSummary(iconSize = iconSize) }
-                Spacer(Modifier.height(gap))
-                Spacer(Modifier.height(gap))
-                IconCell(onClick = onOpenLeaderboard, cell = cell, iconSize = iconSize) { IconCloud(iconSize = iconSize) }
-
-                Spacer(Modifier.weight(1f))
-
-                // 底部三项：导入 → 设置 → 用户中心（重置卡片位置已移到设置页）
-                IconCell(onClick = onImport, cell = cell, iconSize = iconSize) { IconImport(iconSize = iconSize) }
-                Spacer(Modifier.height(gap))
-                IconCell(onClick = onOpenSettings, cell = cell, iconSize = iconSize) { IconSettings(iconSize = iconSize) }
-                Spacer(Modifier.height(gap))
-                // 用户中心给一块淡蓝底 + 描边，视觉上更显眼、更好点
-                IconCell(
-                    onClick = onOpenUser,
-                    cell = cell,
-                    iconSize = iconSize,
-                    highlighted = true
-                ) {
-                    IconUser(iconSize = iconSize)
+                visible.forEachIndexed { index, entry ->
+                    if (index > 0) Spacer(Modifier.height(gap))
+                    IconCell(
+                        onClick = { onItemClick(entry.item) },
+                        cell = cell,
+                        iconSize = iconSize,
+                        // 用户中心给一块淡蓝底 + 描边，视觉上更显眼、更好点
+                        highlighted = entry.item == SidebarItem.USER
+                    ) {
+                        SidebarIcon(entry.item, iconSize)
+                    }
                 }
             }
         }
+    }
+}
+
+/** 按项目类型画对应图标 */
+@Composable
+fun SidebarIcon(item: SidebarItem, iconSize: Dp = 22.dp, tint: androidx.compose.ui.graphics.Color? = null) {
+    when (item) {
+        SidebarItem.SUMMARY -> if (tint != null) IconSummary(tint = tint, iconSize = iconSize) else IconSummary(iconSize = iconSize)
+        SidebarItem.LEADERBOARD -> if (tint != null) IconCloud(tint = tint, iconSize = iconSize) else IconCloud(iconSize = iconSize)
+        SidebarItem.IMPORT -> if (tint != null) IconImport(tint = tint, iconSize = iconSize) else IconImport(iconSize = iconSize)
+        SidebarItem.SETTINGS -> if (tint != null) IconSettings(tint = tint, iconSize = iconSize) else IconSettings(iconSize = iconSize)
+        SidebarItem.USER -> if (tint != null) IconUser(tint = tint, iconSize = iconSize) else IconUser(iconSize = iconSize)
     }
 }
 
