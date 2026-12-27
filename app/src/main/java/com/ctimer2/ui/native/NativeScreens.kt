@@ -48,6 +48,7 @@ import com.ctimer2.util.Changelog
 import com.ctimer2.ui.TimerViewModel
 import com.ctimer2.ui.UpdateState
 import com.ctimer2.ui.components.IconTrash
+import com.ctimer2.ui.components.TrendChart
 import com.ctimer2.ui.components.IconUser
 import com.ctimer2.ui.theme.DragonCatBlue
 import com.ctimer2.viewmodel.LeaderboardViewModel
@@ -145,6 +146,8 @@ private fun ModalSurface(content: @Composable ColumnScope.() -> Unit) {
 internal fun NativeSummaryScreen(vm: TimerViewModel, onBack: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val summary = vm.summary()
+    val wca = vm.wcaStats()
+    var showManual by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -159,6 +162,9 @@ internal fun NativeSummaryScreen(vm: TimerViewModel, onBack: () -> Unit) {
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Text("←", fontSize = 20.sp) } },
+                actions = {
+                    TextButton(onClick = { showManual = true }) { Text("手动添加") }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = scheme.surface,
                     titleContentColor = scheme.onSurface
@@ -231,6 +237,68 @@ internal fun NativeSummaryScreen(vm: TimerViewModel, onBack: () -> Unit) {
                 }
             }
 
+            // ---- WCA 统计卡 ----
+            NativeSurfaceCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "WCA 统计",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "今日 ${wca.todayCount} 次 · 连续 ${wca.streakDays} 天",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.primary
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NativeMetric("单次最佳", wca.bestMs?.let { Stats.format(it) } ?: "--", Color(0xFF2E9D5A), Modifier.weight(1f))
+                    NativeMetric("mo3", wca.mo3.text, scheme.onSurface, Modifier.weight(1f))
+                    NativeMetric("ao5", wca.ao5.text, scheme.onSurface, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NativeMetric("ao12", wca.ao12.text, scheme.onSurface, Modifier.weight(1f))
+                    NativeMetric("ao50", wca.ao50.text, scheme.onSurfaceVariant, Modifier.weight(1f))
+                    NativeMetric("ao100", wca.ao100.text, scheme.onSurfaceVariant, Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = scheme.outlineVariant)
+                Spacer(Modifier.height(8.dp))
+                NativeLineItem("总成绩", "${wca.total} 条")
+                NativeLineItem("DNF", "${wca.dnfCount} 条")
+                NativeLineItem("+2 罚时", "${wca.plus2Count} 条")
+            }
+
+            // ---- 成绩趋势折线图 ----
+            NativeSurfaceCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "成绩趋势",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "最近 ${wca.trend.size} 次（旧 → 新）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                TrendChart(
+                    points = wca.trend,
+                    lineColor = scheme.primary,
+                    fillColor = scheme.primary.copy(alpha = 0.14f),
+                    gridColor = scheme.outlineVariant,
+                    dnfColor = scheme.error,
+                    bestColor = Color(0xFF2E9D5A),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
             Text(
                 text = when {
                     summary.count == 0 -> "还没有成绩，先去测几把吧。"
@@ -243,6 +311,40 @@ internal fun NativeSummaryScreen(vm: TimerViewModel, onBack: () -> Unit) {
                 color = scheme.onSurfaceVariant
             )
         }
+    }
+
+    if (showManual) {
+        var text by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showManual = false },
+            title = { Text("手动添加成绩", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { text = it; error = null },
+                        singleLine = true,
+                        label = { Text("成绩（秒），例如 12.34 或 1:02.50") },
+                        isError = error != null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    error?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (vm.addManualSolve(text)) showManual = false
+                    else error = "格式不对，请输入 0~3600 秒之间的成绩"
+                }) { Text("添加") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showManual = false }) { Text("取消") }
+            }
+        )
     }
 }
 

@@ -78,6 +78,7 @@ fun SettingsPage(
     soundCue: Boolean,
     vibrateCue: Boolean,
     holdDelayMs: Long,
+    inspectionOn: Boolean,
     hintMessage: String?,
     onPickBackground: () -> Unit,
     onClearBackground: () -> Unit,
@@ -100,6 +101,7 @@ fun SettingsPage(
     onSetSoundCue: (Boolean) -> Unit,
     onSetVibrateCue: (Boolean) -> Unit,
     onSetHoldDelayMs: (Long) -> Unit,
+    onSetInspectionOn: (Boolean) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit,
@@ -222,6 +224,7 @@ fun SettingsPage(
                         soundCue = soundCue,
                         vibrateCue = vibrateCue,
                         holdDelayMs = holdDelayMs,
+                        inspectionOn = inspectionOn,
                         onMoveSidebar = onMoveSidebar,
                         onSetSidebarVisible = onSetSidebarVisible,
                         onResetSidebar = onResetSidebar,
@@ -232,6 +235,7 @@ fun SettingsPage(
                         onSetSoundCue = onSetSoundCue,
                         onSetVibrateCue = onSetVibrateCue,
                         onSetHoldDelayMs = onSetHoldDelayMs,
+                        onSetInspectionOn = onSetInspectionOn,
                         onExport = onExport,
                         onImport = onImport,
                         onResetCards = onResetCards
@@ -483,6 +487,7 @@ private fun FeaturesSection(
     soundCue: Boolean,
     vibrateCue: Boolean,
     holdDelayMs: Long,
+    inspectionOn: Boolean,
     onMoveSidebar: (Int, Int) -> Unit,
     onSetSidebarVisible: (SidebarItem, Boolean) -> Unit,
     onResetSidebar: () -> Unit,
@@ -493,6 +498,7 @@ private fun FeaturesSection(
     onSetSoundCue: (Boolean) -> Unit,
     onSetVibrateCue: (Boolean) -> Unit,
     onSetHoldDelayMs: (Long) -> Unit,
+    onSetInspectionOn: (Boolean) -> Unit,
     onExport: () -> Unit,
     onImport: () -> Unit,
     onResetCards: () -> Unit
@@ -547,6 +553,12 @@ private fun FeaturesSection(
         Text("按住计时区后要等多久变绿才能松手开始（松手前变绿，计时才准确）", fontSize = 10.sp, color = DragonCatBlue.TextSecondary)
 
         Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            label = "WCA 15 秒观察",
+            desc = "开表前先倒计时 15 秒（8 / 12 秒提示），超过 15 秒自动 +2，超过 17 秒 DNF",
+            checked = inspectionOn,
+            onChange = onSetInspectionOn
+        )
         SwitchRow(
             label = "停表后自动换新打乱",
             desc = "关闭后停表仍保留当前公式，方便重做同一条打乱",

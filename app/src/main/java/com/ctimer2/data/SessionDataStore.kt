@@ -233,6 +233,7 @@ class SessionDataStore(private val context: Context) {
     private val KEY_VIBRATE_CUE = booleanPreferencesKey("vibrate_cue")
     private val KEY_HOLD_DELAY_MS = longPreferencesKey("hold_delay_ms")
     private val KEY_NATIVE_DARK = booleanPreferencesKey("native_dark")
+    private val KEY_INSPECTION_ON = booleanPreferencesKey("inspection_on")
 
     fun showMillis(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_SHOW_MILLIS] }
     fun autoNextScramble(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_AUTO_NEXT_SCRAMBLE] }
@@ -242,6 +243,7 @@ class SessionDataStore(private val context: Context) {
     fun vibrateCue(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_VIBRATE_CUE] }
     fun holdDelayMs(): Flow<Long?> = context.dataStore.data.map { it[KEY_HOLD_DELAY_MS] }
     fun nativeDark(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_NATIVE_DARK] }
+    fun inspectionOn(): Flow<Boolean?> = context.dataStore.data.map { it[KEY_INSPECTION_ON] }
 
     suspend fun setShowMillis(on: Boolean) { context.dataStore.edit { it[KEY_SHOW_MILLIS] = on } }
     suspend fun setAutoNextScramble(on: Boolean) { context.dataStore.edit { it[KEY_AUTO_NEXT_SCRAMBLE] = on } }
@@ -251,6 +253,7 @@ class SessionDataStore(private val context: Context) {
     suspend fun setVibrateCue(on: Boolean) { context.dataStore.edit { it[KEY_VIBRATE_CUE] = on } }
     suspend fun setHoldDelayMs(ms: Long) { context.dataStore.edit { it[KEY_HOLD_DELAY_MS] = ms } }
     suspend fun setNativeDark(on: Boolean) { context.dataStore.edit { it[KEY_NATIVE_DARK] = on } }
+    suspend fun setInspectionOn(on: Boolean) { context.dataStore.edit { it[KEY_INSPECTION_ON] = on } }
 
     suspend fun setPerfMode(name: String) {
         context.dataStore.edit { it[KEY_PERF_MODE] = name }

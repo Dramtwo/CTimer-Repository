@@ -27,13 +27,16 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +79,7 @@ import com.ctimer2.ui.theme.BackgroundSpec
 import com.ctimer2.ui.native.NativeTimerScreen
 import com.ctimer2.util.BackgroundStore
 import com.ctimer2.util.InputDevices
+import com.ctimer2.util.Penalty
 import com.ctimer2.util.Scramble
 import com.ctimer2.util.ScoreBackup
 import com.ctimer2.util.Stats
@@ -428,8 +432,10 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                             .firstOrNull { it.id == vm.currentSessionId }?.name ?: "默认列表"
                         SummaryPage(
                             summary = vm.summary(),
+                            wca = vm.wcaStats(),
                             sessionName = currentName,
-                            onBack = { vm.closeSummaryPage() }
+                            onBack = { vm.closeSummaryPage() },
+                            onAddManual = { text -> vm.addManualSolve(text) }
                         )
                     }
 
@@ -471,6 +477,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         soundCue = vm.soundCue,
                         vibrateCue = vm.vibrateCue,
                         holdDelayMs = vm.holdDelayMs,
+                        inspectionOn = vm.inspectionOn,
                         hintMessage = vm.hintMessage,
                         onPickBackground = {
                             pickBackground.launch(
@@ -497,6 +504,7 @@ fun TimerScreen(vm: TimerViewModel = viewModel()) {
                         onSetSoundCue = { vm.updateSoundCue(it) },
                         onSetVibrateCue = { vm.updateVibrateCue(it) },
                         onSetHoldDelayMs = { vm.updateHoldDelayMs(it) },
+                        onSetInspectionOn = { vm.updateInspectionOn(it) },
                         onExport = {
                             scope.launch {
                                 exportScores.launch("ctimer2_scores.json")
@@ -694,20 +702,49 @@ private fun LiveTimerDisplay(
             }
         }
     }
-    LaunchedEffect(isRunning, vm.lastFinishedMs) {
+    LaunchedEffect(isRunning, vm.lastFinishedMs, vm.lastFinishedPenalty) {
         if (!isRunning) {
-            displayText = vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
+            displayText = when {
+                vm.lastFinishedPenalty == Penalty.DNF -> "DNF"
+                else -> vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
+            }
+        }
+    }
+    // 观察期倒计时（15..1 / 0 / +2 / DNF）：逐帧刷新只重组这一块
+    val inspecting = vm.inspectionActive
+    var inspectText by remember { mutableStateOf("15") }
+    LaunchedEffect(inspecting) {
+        while (vm.inspectionActive) {
+            withFrameNanos {
+                inspectText = Stats.formatInspection(vm.inspectionElapsedMs())
+            }
         }
     }
     val shownText = when {
-        menuOpen -> vm.browsedSolve()?.let { Stats.format(it.timeMs) } ?: displayText
+        inspecting -> inspectText
+        menuOpen -> vm.browsedSolve()?.let { s ->
+            val eff = Penalty.effectiveMs(s.timeMs, s.penalty)
+            when {
+                eff == null -> "DNF"
+                s.penalty == Penalty.PLUS2 -> Stats.format(eff)
+                else -> Stats.format(eff)
+            }
+        } ?: displayText
         isRunning && vm.hideRunningTime -> "• • •"
         else -> displayText
     }
+    val shownColor = when {
+        inspecting -> when (Stats.inspectionLevel(vm.inspectionElapsedMs())) {
+            2 -> DragonCatBlue.ResultWorse
+            1 -> DragonCatBlue.HoldColor
+            else -> DragonCatBlue.PrimaryBlue
+        }
+        else -> color
+    }
     TimerDisplay(
         text = shownText,
-        color = color,
-        enlarged = isRunning
+        color = shownColor,
+        enlarged = isRunning || inspecting
     )
 }
 
@@ -719,6 +756,9 @@ private fun NormalPage(
     menuOpen: Boolean,
     inputHint: String?
 ) {
+    val ctx = LocalContext.current
+    // 点某条成绩后弹出的操作目标（罚时 / 删除 / 复制打乱）
+    var detailRow by remember { mutableStateOf<ResultRow?>(null) }
     Row(modifier = Modifier.fillMaxSize()) {
         // 卡片区：长按卡片可拖动
         AnimatedVisibility(
@@ -779,7 +819,8 @@ private fun NormalPage(
                             ResultListCard(
                                 rows = vm.resultRows(),
                                 modifier = Modifier.fillMaxSize(),
-                                embedded = true
+                                embedded = true,
+                                onRowClick = { detailRow = it }
                             )
                         }
                         }
@@ -823,7 +864,15 @@ private fun NormalPage(
                         fontSize = if (vm.scrambleHintOn) 11.sp else 14.sp,
                         lineHeight = if (vm.scrambleHintOn) 15.sp else 20.sp,
                         textAlign = TextAlign.Center,
-                        color = if (vm.scrambleHintOn) DragonCatBlue.TextSecondary else DragonCatBlue.TextPrimary
+                        color = if (vm.scrambleHintOn) DragonCatBlue.TextSecondary else DragonCatBlue.TextPrimary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("scramble", vm.scramble))
+                                vm.showHint("已复制打乱公式")
+                            }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -840,10 +889,108 @@ private fun NormalPage(
             StatsRow(
                 ao5 = Stats.formatStat(vm.ao5),
                 avg = Stats.formatStat(vm.avg),
-                last = vm.lastMs?.let { Stats.format(it) } ?: "--",
+                last = when {
+                    vm.solves.firstOrNull()?.penalty == Penalty.DNF -> "DNF"
+                    else -> vm.lastMs?.let { Stats.format(it) } ?: "--"
+                },
                 dimmed = isRunning
             )
         }
+    }
+
+    // ---- 单条成绩操作弹窗（+2 / DNF / 复制打乱 / 删除）----
+    detailRow?.let { row ->
+        val target = vm.solves.firstOrNull { it.id == row.id }
+        if (target == null) {
+            detailRow = null
+        } else {
+            SolveRowDialog(
+                row = row,
+                scramble = target.scramble,
+                onSetPenalty = { p ->
+                    vm.setSolvePenalty(target.id, p)
+                    detailRow = null
+                },
+                onDelete = {
+                    vm.deleteSolveById(target.id)
+                    detailRow = null
+                },
+                onCopyScramble = {
+                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("scramble", target.scramble ?: ""))
+                    vm.showHint("已复制打乱公式")
+                    detailRow = null
+                },
+                onDismiss = { detailRow = null }
+            )
+        }
+    }
+}
+
+/** 单条成绩操作：点列表里任意一条成绩弹出 */
+@Composable
+private fun SolveRowDialog(
+    row: ResultRow,
+    scramble: String?,
+    onSetPenalty: (Int) -> Unit,
+    onDelete: () -> Unit,
+    onCopyScramble: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val timeText = when (row.penalty) {
+        Penalty.DNF -> "DNF"
+        Penalty.PLUS2 -> Stats.format(row.timeMs) + " (+2)"
+        else -> Stats.format(row.timeMs)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("第 ${row.index} 条 · $timeText", fontSize = 15.sp, color = DragonCatBlue.TextPrimary) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (!scramble.isNullOrBlank()) {
+                    Text(
+                        text = "打乱：$scramble",
+                        fontSize = 11.sp,
+                        color = DragonCatBlue.TextSecondary,
+                        lineHeight = 15.sp,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
+                DialogAction("正常成绩", enabled = row.penalty != Penalty.NONE) { onSetPenalty(Penalty.NONE) }
+                DialogAction("+2 罚时（成绩 +2 秒）", enabled = row.penalty != Penalty.PLUS2) { onSetPenalty(Penalty.PLUS2) }
+                DialogAction("DNF（未完成）", enabled = row.penalty != Penalty.DNF) { onSetPenalty(Penalty.DNF) }
+                if (!scramble.isNullOrBlank()) {
+                    DialogAction("复制打乱公式") { onCopyScramble() }
+                }
+                DialogAction("删除这条成绩", danger = true) { onDelete() }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭", color = DragonCatBlue.TextSecondary) }
+        }
+    )
+}
+
+@Composable
+private fun DialogAction(
+    text: String,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val color = when {
+        !enabled -> DragonCatBlue.TextSecondary.copy(alpha = 0.45f)
+        danger -> DragonCatBlue.ResultWorse
+        else -> DragonCatBlue.TextPrimary
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 9.dp)
+    ) {
+        Text(text = text, fontSize = 13.sp, color = color)
     }
 }
 

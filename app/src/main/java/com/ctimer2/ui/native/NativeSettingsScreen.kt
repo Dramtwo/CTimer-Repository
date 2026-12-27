@@ -124,6 +124,12 @@ internal fun NativeSettingsScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 NativeSwitchRow(
+                    label = "WCA 15 秒观察",
+                    desc = "开表前先倒计时 15 秒（8 / 12 秒提示），超过 15 秒自动 +2，超过 17 秒 DNF",
+                    checked = vm.inspectionOn,
+                    onChange = { vm.updateInspectionOn(it) }
+                )
+                NativeSwitchRow(
                     label = "停表后自动换新打乱",
                     desc = "关闭后停表仍保留当前公式，方便重做同一条打乱",
                     checked = vm.autoNextScramble,

@@ -32,4 +32,7 @@ interface SolveDao {
 
     @Query("DELETE FROM SolveRecord WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("UPDATE SolveRecord SET penalty = :penalty WHERE id = :id")
+    suspend fun updatePenalty(id: Long, penalty: Int)
 }

@@ -23,6 +23,7 @@ import com.ctimer2.ui.theme.GlassMode
 import com.ctimer2.ui.theme.GlassStyle
 import com.ctimer2.ui.theme.PerfMode
 import com.ctimer2.util.BackgroundStore
+import com.ctimer2.util.Penalty
 import com.ctimer2.util.Scramble
 import com.ctimer2.util.ScoreBackup
 import com.ctimer2.util.Stats
@@ -87,6 +88,49 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var flashColor by mutableStateOf<Color?>(null)
         private set
+
+    // ---- WCA 15 秒观察（可选开关）----
+    /** 观察阶段开始时刻（elapsedRealtimeNanos）；非空表示正在观察倒计时 */
+    var inspectionStartNanos by mutableStateOf<Long?>(null)
+        private set
+    /** 本次复原因观察超时锁定的罚时（开表时确定，停表写入成绩） */
+    var pendingPenalty by mutableStateOf(Penalty.NONE)
+        private set
+    /** 最近一次停表的罚时（用于把大字结果正确显示成 +2 / DNF） */
+    var lastFinishedPenalty by mutableStateOf(Penalty.NONE)
+        private set
+    private var inspectionJob: Job? = null
+
+    val inspectionActive: Boolean
+        get() = inspectionStartNanos != null
+
+    fun inspectionElapsedMs(): Long =
+        inspectionStartNanos?.let { (SystemClock.elapsedRealtimeNanos() - it) / 1_000_000L } ?: 0L
+
+    /** 开始 15 秒观察：启动计时循环，在剩余 8 秒 / 12 秒处提示 */
+    private fun beginInspection() {
+        inspectionStartNanos = SystemClock.elapsedRealtimeNanos()
+        pendingPenalty = Penalty.NONE
+        lastFinishedPenalty = Penalty.NONE
+        inspectionJob?.cancel()
+        inspectionJob = viewModelScope.launch {
+            var warned8 = false
+            var warned12 = false
+            while (inspectionStartNanos != null) {
+                val e = inspectionElapsedMs()
+                if (!warned8 && e >= 7000L) {
+                    warned8 = true
+                    playCue(short = true)
+                }
+                if (!warned12 && e >= 11000L) {
+                    warned12 = true
+                    playCue(short = false)
+                }
+                if (e > 22000L) break
+                delay(40)
+            }
+        }
+    }
 
     // ---- 多列表状态 ----
     var sessions by mutableStateOf<List<SessionEntity>>(emptyList())
@@ -670,6 +714,9 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     /** 原生安卓风格下的深色模式 */
     var nativeDark by mutableStateOf(false)
         private set
+    /** WCA 15 秒观察时间：开表前先倒计时 15 秒，超时自动 +2 / DNF */
+    var inspectionOn by mutableStateOf(false)
+        private set
 
     fun updateShowMillis(on: Boolean) {
         if (showMillis == on) return
@@ -721,13 +768,34 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { dataStore.setNativeDark(on) }
     }
 
+    fun updateInspectionOn(on: Boolean) {
+        if (inspectionOn == on) return
+        inspectionOn = on
+        if (!on) cancelInspection()
+        viewModelScope.launch { dataStore.setInspectionOn(on) }
+    }
+
+    /** 关闭观察模式 / 切换页面时清掉观察状态 */
+    private fun cancelInspection() {
+        inspectionJob?.cancel()
+        inspectionJob = null
+        inspectionStartNanos = null
+        pendingPenalty = Penalty.NONE
+    }
+
     /** 停表提示音 / 震动（按设置开关执行，任何异常都吞掉，绝不能因为提示失败影响计时） */
-    private fun playStopCues() {
+    private fun playStopCues() = playCue(short = true)
+
+    /** 提示音 + 震动；[short] = true 为停表短嘀（120ms），false 为观察 12 秒的长提醒（260ms） */
+    private fun playCue(short: Boolean) {
         if (soundCue) runCatching {
             val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70)
-            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 120)
+            tone.startTone(
+                if (short) android.media.ToneGenerator.TONE_PROP_BEEP else android.media.ToneGenerator.TONE_PROP_BEEP2,
+                if (short) 120 else 260
+            )
             viewModelScope.launch {
-                delay(260)
+                delay(if (short) 260 else 420)
                 runCatching { tone.release() }
             }
         }
@@ -740,11 +808,12 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                 @Suppress("DEPRECATION")
                 app.getSystemService(android.content.Context.VIBRATOR_SERVICE) as android.os.Vibrator
             }
+            val len = if (short) 60L else 120L
             if (android.os.Build.VERSION.SDK_INT >= 26) {
-                vib.vibrate(android.os.VibrationEffect.createOneShot(60, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
+                vib.vibrate(android.os.VibrationEffect.createOneShot(len, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
-                vib.vibrate(60)
+                vib.vibrate(len)
             }
         }
     }
@@ -937,7 +1006,15 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                     skipped++
                     return@forEach
                 }
-                solveDao.insert(SolveRecord(sessionId = target.id, timeMs = r.timeMs, timestamp = ts))
+                solveDao.insert(
+                    SolveRecord(
+                        sessionId = target.id,
+                        timeMs = r.timeMs,
+                        timestamp = ts,
+                        penalty = r.penalty,
+                        scramble = r.scramble
+                    )
+                )
                 existingKeys += key
                 addedSolves++
             }
@@ -1284,6 +1361,7 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             vibrateCue = dataStore.vibrateCue().first() ?: false
             holdDelayMs = (dataStore.holdDelayMs().first() ?: 400L).coerceIn(100L, 1500L)
             nativeDark = dataStore.nativeDark().first() ?: false
+            inspectionOn = dataStore.inspectionOn().first() ?: false
 
             // 低端机自动降级：自动把「华丽」降成「中等」，模糊半径由 effective* 属性兜底限制
             lowRamDevice = runCatching {
@@ -1385,7 +1463,8 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
      * 以前 best_solve / best_ao5 只增不减：删掉最快那条后纪录还在，下次打破它也不算「新纪录」。
      */
     private suspend fun recomputeBestRecords(sid: Long, list: List<SolveRecord>) {
-        val bestSolve = list.minOfOrNull { it.timeMs }
+        val eff = list.map { Penalty.effectiveMs(it.timeMs, it.penalty) }
+        val bestSolve = eff.filterNotNull().minOrNull()
         if (bestSolve == null) {
             dataStore.clearBest(sid)
             return
@@ -1393,12 +1472,14 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         var bestAo5: Double? = null
         if (list.size >= 5) {
             for (i in 0..list.size - 5) {
-                val v = Stats.ao5(list.subList(i, i + 5).map { it.timeMs }) ?: continue
-                if (bestAo5 == null || v < bestAo5!!) bestAo5 = v
+                val r = Stats.aoWca(eff.subList(i, i + 5), 5)
+                if (!r.enough || r.dnf || r.seconds == null) continue
+                val v = r.seconds
+                if (bestAo5 == null || v < bestAo5) bestAo5 = v
             }
         }
         dataStore.setBestSolve(sid, bestSolve)
-        if (bestAo5 != null) dataStore.setBestAo5(sid, bestAo5!!) else dataStore.clearBestAo5(sid)
+        if (bestAo5 != null) dataStore.setBestAo5(sid, bestAo5) else dataStore.clearBestAo5(sid)
     }
 
     // ---- 抽屉控制 ----
@@ -1446,7 +1527,11 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         holdJob = null
         when (timerState) {
             TimerState.RUNNING -> stopTimer()
-            TimerState.READY -> startTimer()
+            TimerState.READY -> {
+                // 开启 WCA 观察时：第一次「变绿松手」进入 15 秒观察，第二次「变绿松手」才真正开表
+                if (inspectionOn && inspectionStartNanos == null) beginInspection()
+                else startTimer()
+            }
             TimerState.HOLDING -> timerState = TimerState.IDLE
             else -> {}
         }
@@ -1462,8 +1547,24 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun startTimer() {
+        // 若正在观察，按观察用时锁定本次罚时：>15 秒 +2，>17 秒 DNF
+        if (inspectionStartNanos != null) {
+            val elapsed = inspectionElapsedMs()
+            pendingPenalty = when {
+                elapsed > 17000L -> Penalty.DNF
+                elapsed > 15000L -> Penalty.PLUS2
+                else -> Penalty.NONE
+            }
+        } else if (pendingPenalty != Penalty.NONE) {
+            pendingPenalty = Penalty.NONE
+        }
+        inspectionJob?.cancel()
+        inspectionJob = null
+        inspectionStartNanos = null
+
         startNanos = SystemClock.elapsedRealtimeNanos()
         lastFinishedMs = null
+        lastFinishedPenalty = Penalty.NONE
         flashColor = null
         timerState = TimerState.RUNNING
         // RUNNING 时自动关闭抽屉
@@ -1476,76 +1577,98 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         if (timerState != TimerState.RUNNING) return
         val endNanos = SystemClock.elapsedRealtimeNanos()
         val ms = (endNanos - startNanos) / 1_000_000
+        val penaltyNow = pendingPenalty
+        val effective = Penalty.effectiveMs(ms, penaltyNow)
+        val usedScramble = scramble
+        pendingPenalty = Penalty.NONE
+        lastFinishedPenalty = penaltyNow
         timerState = TimerState.IDLE
-        lastFinishedMs = ms
+        // +2 时大字直接显示加上 2 秒后的成绩；DNF 由界面按 lastFinishedPenalty 显示 "DNF"
+        lastFinishedMs = effective ?: ms
         // 本次复原结束：默认换一条新打乱；关掉「自动换新打乱」时保留当前公式方便重做
         if (autoNextScramble) refreshScramble()
         playStopCues()
 
-        // 统一口径：变色与成就判定都跟「历史最佳」比（以前变色比的是上一条成绩，两个基准打架）
-        val bestBefore = solves.minOfOrNull { it.timeMs }
+        // 统一口径：变色与成就判定都跟「历史最佳」比，且按有效成绩（+2 已加、DNF 不算）
+        val bestBefore = solves.mapNotNull { Penalty.effectiveMs(it.timeMs, it.penalty) }.minOrNull()
         val isFirstSolve = solves.isEmpty()
         flashColor = when {
+            penaltyNow == Penalty.DNF -> DragonCatBlue.ResultWorse
+            effective == null -> DragonCatBlue.ResultWorse
             bestBefore == null -> DragonCatBlue.ResultFirst
-            ms < bestBefore -> DragonCatBlue.ResultBetter
-            ms > bestBefore -> DragonCatBlue.ResultWorse
+            effective < bestBefore -> DragonCatBlue.ResultBetter
+            effective > bestBefore -> DragonCatBlue.ResultWorse
             else -> DragonCatBlue.ResultFirst
         }
 
         viewModelScope.launch {
             val sid = currentSessionId ?: return@launch
             val now = System.currentTimeMillis()
-            solveDao.insert(SolveRecord(sessionId = sid, timeMs = ms, timestamp = now))
+            solveDao.insert(
+                SolveRecord(
+                    sessionId = sid,
+                    timeMs = ms,
+                    timestamp = now,
+                    penalty = penaltyNow,
+                    scramble = usedScramble.takeIf { it.isNotBlank() }
+                )
+            )
             reloadSolves()
             scheduleBackup()
 
             // 本地每记录一条成绩，立即推到云端，并把进度显示在顶部提示条上
+            // DNF 不上传云端；+2 按加上罚时后的有效成绩上传
             val sessionName = sessions.firstOrNull { it.id == sid }?.name ?: "默认列表"
-            val pretty = Stats.format(ms)
-            launch(Dispatchers.IO) {
-                // 没填令牌就别发请求了：本地照常记录，只提示一次去哪填
-                if (!com.ctimer2.network.TokenStore.isConfigured) {
-                    withContext(Dispatchers.Main) {
-                        if (!tokenMissingWarned) {
-                            tokenMissingWarned = true
-                            cloudUploadHint = "未填写云端访问令牌，成绩只保存在本地"
-                            delay(4000)
-                            cloudUploadHint = null
+            val uploadMs = effective
+            if (uploadMs != null) {
+                val pretty = Stats.format(ms)
+                launch(Dispatchers.IO) {
+                    // 没填令牌就别发请求了：本地照常记录，只提示一次去哪填
+                    if (!com.ctimer2.network.TokenStore.isConfigured) {
+                        withContext(Dispatchers.Main) {
+                            if (!tokenMissingWarned) {
+                                tokenMissingWarned = true
+                                cloudUploadHint = "未填写云端访问令牌，成绩只保存在本地"
+                                delay(4000)
+                                cloudUploadHint = null
+                            }
                         }
+                        return@launch
                     }
-                    return@launch
-                }
-                withContext(Dispatchers.Main) {
-                    cloudUploadHint = "成绩 $pretty 正在上传至 GitHub 仓库…"
-                }
-                val err = GitHubRepository.uploadScoreWithRetry(sessionName, ms, now, userName)
-                withContext(Dispatchers.Main) {
-                    cloudUploadHint = if (err == null) {
-                        "成绩 $pretty 已上传至 GitHub 仓库"
-                    } else {
-                        "成绩 $pretty 上传失败：$err"
+                    withContext(Dispatchers.Main) {
+                        cloudUploadHint = "成绩 $pretty 正在上传至 GitHub 仓库…"
                     }
-                    delay(if (err == null) 2000 else 4500)
-                    cloudUploadHint = null
+                    val err = GitHubRepository.uploadScoreWithRetry(sessionName, uploadMs, now, userName)
+                    withContext(Dispatchers.Main) {
+                        cloudUploadHint = if (err == null) {
+                            "成绩 $pretty 已上传至 GitHub 仓库"
+                        } else {
+                            "成绩 $pretty 上传失败：$err"
+                        }
+                        delay(if (err == null) 2000 else 4500)
+                        cloudUploadHint = null
+                    }
                 }
             }
 
+            if (penaltyNow == Penalty.DNF || effective == null) return@launch
             var title: String? = null
             var label: String? = null
 
             if (isFirstSolve) {
                 title = "首个成绩"
                 label = "本列表第一条记录"
-                dataStore.setBestSolve(sid, ms)
-            } else if (bestBefore != null && ms < bestBefore) {
+                dataStore.setBestSolve(sid, effective)
+            } else if (bestBefore != null && effective < bestBefore) {
                 title = "列表最快"
-                label = "比之前最好快 ${Stats.format(bestBefore - ms)}"
-                dataStore.setBestSolve(sid, ms)
+                label = "比之前最好快 ${Stats.format(bestBefore - effective)}"
+                dataStore.setBestSolve(sid, effective)
             }
 
-            // ao5 最佳需与历史比对，读持久化值
+            // ao5 最佳需与历史比对，读持久化值（按 WCA 规则，含 +2 / DNF）
             val oldBestAo5 = dataStore.bestAo5(sid).first()
-            val newAo5 = Stats.ao5(solves.map { it.timeMs })
+            val newTimes = listOf<Long?>(effective) + solves.map { Penalty.effectiveMs(it.timeMs, it.penalty) }
+            val newAo5 = Stats.aoWca(newTimes, 5).let { if (it.enough && !it.dnf) it.seconds else null }
             if (newAo5 != null) {
                 if (oldBestAo5 == null || newAo5 < oldBestAo5) {
                     dataStore.setBestAo5(sid, newAo5)
@@ -1686,9 +1809,23 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
                     else -> browseIndex
                 }
             }
-            lastFinishedMs = solves.firstOrNull()?.timeMs
+            lastFinishedPenalty = solves.firstOrNull()?.penalty ?: Penalty.NONE
+            lastFinishedMs = solves.firstOrNull()?.let { Penalty.effectiveMs(it.timeMs, it.penalty) }
             flashColor = null
             if (solves.isEmpty()) actionMenuOpen = false
+        }
+    }
+
+    /** 按 id 删除某条成绩（成绩行操作弹窗用） */
+    fun deleteSolveById(id: Long) {
+        viewModelScope.launch {
+            solveDao.deleteById(id)
+            reloadSolves()
+            currentSessionId?.let { recomputeBestRecords(it, solves) }
+            scheduleBackup()
+            lastFinishedPenalty = solves.firstOrNull()?.penalty ?: Penalty.NONE
+            lastFinishedMs = solves.firstOrNull()?.let { Penalty.effectiveMs(it.timeMs, it.penalty) }
+            flashColor = null
         }
     }
 
@@ -1699,9 +1836,13 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
             (SystemClock.elapsedRealtimeNanos() - startNanos) / 1_000_000
         else lastFinishedMs ?: 0L
 
-    val ao5: Double? get() = Stats.ao5(solves.map { it.timeMs })
-    val avg: Double? get() = Stats.avg(solves.map { it.timeMs })
-    val lastMs: Long? get() = solves.firstOrNull()?.timeMs
+    /** 当前列表各条成绩的有效毫秒（+2 已加 2 秒；DNF 为 null） */
+    val effectiveTimes: List<Long?>
+        get() = solves.map { Penalty.effectiveMs(it.timeMs, it.penalty) }
+
+    val ao5: Double? get() = Stats.aoWca(effectiveTimes, 5).let { if (it.enough && !it.dnf) it.seconds else null }
+    val avg: Double? get() = Stats.avgValid(effectiveTimes)
+    val lastMs: Long? get() = solves.firstOrNull()?.let { Penalty.effectiveMs(it.timeMs, it.penalty) }
 
     fun solveCount(sessionId: Long): Int = solveCounts[sessionId] ?: 0
 
@@ -1712,30 +1853,48 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
      * 差值均以「显示顺序上的上一条」为基准，负=更快。
      */
     fun resultRows(): List<ResultRow> {
+        val eff = effectiveTimes
         return when (viewModeState) {
             ListViewMode.BY_TIME -> {
                 // solves 本身即 timestamp DESC：最新在上、第一次在底
                 solves.mapIndexed { i, r ->
-                    val prev = solves.getOrNull(i + 1) // 更早一条
+                    val cur = eff.getOrNull(i)
+                    val prev = eff.getOrNull(i + 1) // 更早一条
                     ResultRow(
+                        id = r.id,
                         index = solves.size - i,
-                        timeMs = r.timeMs,
-                        color = colorAgainst(r.timeMs, prev?.timeMs),
-                        deltaMs = prev?.let { r.timeMs - it.timeMs }
+                        timeMs = cur ?: r.timeMs,
+                        penalty = r.penalty,
+                        color = when {
+                            cur == null -> DragonCatBlue.ResultWorse
+                            prev == null -> DragonCatBlue.ResultFirst
+                            else -> colorAgainst(cur, prev)
+                        },
+                        deltaMs = if (cur != null && prev != null) cur - prev else null
                     )
                 }
             }
 
             ListViewMode.BY_SCORE -> {
-                val sorted = solves.sortedBy { it.timeMs } // 快的在上
-                sorted.mapIndexed { i, r ->
-                    val prev = sorted.getOrNull(i - 1) // 更快一条
+                // 按有效成绩快→慢；DNF 永远排最后
+                val order = solves.indices.sortedWith(
+                    compareBy<Int> { eff[it] ?: Long.MAX_VALUE }.thenBy { it }
+                )
+                order.mapIndexed { i, idx ->
+                    val r = solves[idx]
+                    val cur = eff.getOrNull(idx)
+                    val prev = order.getOrNull(i - 1)?.let { eff.getOrNull(it) } // 更快一条
                     ResultRow(
+                        id = r.id,
                         index = i + 1,
-                        timeMs = r.timeMs,
-                        color = if (prev == null) DragonCatBlue.ResultFirst
-                        else colorAgainst(r.timeMs, prev.timeMs),
-                        deltaMs = prev?.let { r.timeMs - it.timeMs }
+                        timeMs = cur ?: r.timeMs,
+                        penalty = r.penalty,
+                        color = when {
+                            cur == null -> DragonCatBlue.ResultWorse
+                            prev == null -> DragonCatBlue.ResultFirst
+                            else -> colorAgainst(cur, prev)
+                        },
+                        deltaMs = if (cur != null && prev != null) cur - prev else null
                     )
                 }
             }
@@ -1749,7 +1908,51 @@ class TimerViewModel(app: Application) : AndroidViewModel(app) {
         else -> DragonCatBlue.ResultFirst
     }
 
+    /** 改某条成绩的罚时（0 正常 / 1 +2 / 2 DNF） */
+    fun setSolvePenalty(solveId: Long, penalty: Int) {
+        val p = penalty.coerceIn(0, 2)
+        viewModelScope.launch {
+            solveDao.updatePenalty(solveId, p)
+            reloadSolves()
+            currentSessionId?.let { recomputeBestRecords(it, solves) }
+            lastFinishedPenalty = solves.firstOrNull()?.penalty ?: Penalty.NONE
+            lastFinishedMs = solves.firstOrNull()?.let { Penalty.effectiveMs(it.timeMs, it.penalty) }
+            flashColor = null
+            scheduleBackup()
+        }
+    }
+
+    /** 手动录入一条成绩（秒，如 "12.34"）；成功返回 true */
+    fun addManualSolve(secondsText: String): Boolean {
+        val text = secondsText.trim().replace(',', '.').replace('：', ':')
+        if (text.isEmpty()) return false
+        val sec: Double = if (text.contains(':')) {
+            val parts = text.split(':')
+            if (parts.size != 2) return false
+            val m = parts[0].toDoubleOrNull() ?: return false
+            val s = parts[1].toDoubleOrNull() ?: return false
+            if (m < 0 || s < 0 || s >= 60) return false
+            m * 60 + s
+        } else {
+            text.toDoubleOrNull() ?: return false
+        }
+        if (sec <= 0.0 || sec > 3600.0) return false
+        val ms = (sec * 1000).toLong()
+        viewModelScope.launch {
+            val sid = currentSessionId ?: return@launch
+            solveDao.insert(SolveRecord(sessionId = sid, timeMs = ms, timestamp = System.currentTimeMillis()))
+            reloadSolves()
+            scheduleBackup()
+            showHint("已手动添加成绩 ${Stats.format(ms)}")
+        }
+        return true
+    }
+
     // ---- 成绩总评 ----
 
-    fun summary(): Summary = Stats.summary(solves.map { it.timeMs })
+    fun summary(): Summary = Stats.summary(effectiveTimes.filterNotNull())
+
+    fun wcaStats(): Stats.WcaStats =
+        Stats.wcaStats(effectiveTimes, solves.map { it.timestamp }, System.currentTimeMillis())
+            .copy(plus2Count = solves.count { it.penalty == Penalty.PLUS2 })
 }

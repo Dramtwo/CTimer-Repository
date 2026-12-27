@@ -38,7 +38,7 @@ object ScoreBackup {
     fun buildJson(sessions: List<SessionEntity>, solves: List<SolveRecord>): String {
         val root = JSONObject()
         root.put("app", "CTimer2")
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("exportedAt", System.currentTimeMillis())
 
         val sArr = JSONArray()
@@ -58,6 +58,8 @@ object ScoreBackup {
                 put("sessionId", r.sessionId)
                 put("timeMs", r.timeMs)
                 put("timestamp", r.timestamp)
+                if (r.penalty != 0) put("penalty", r.penalty)
+                if (!r.scramble.isNullOrBlank()) put("scramble", r.scramble)
             })
         }
         root.put("solves", rArr)
@@ -89,7 +91,9 @@ object ScoreBackup {
                 SolveRecord(
                     sessionId = o.optLong("sessionId", 0),
                     timeMs = o.optLong("timeMs", 0),
-                    timestamp = o.optLong("timestamp", 0)
+                    timestamp = o.optLong("timestamp", 0),
+                    penalty = o.optInt("penalty", 0).coerceIn(0, 2),
+                    scramble = o.optString("scramble", "").takeIf { it.isNotBlank() }
                 )
             )
         }

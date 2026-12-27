@@ -1,6 +1,7 @@
 package com.ctimer2.util
 
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -18,6 +19,31 @@ data class Summary(
     val improvementPct: Double? = null,  // 最近10条相对最早10条的提升百分比
     val consistencyScore: Int = 0       // 0-100，越稳越高
 )
+
+/**
+ * 罚时类型（与 SolveRecord.penalty 的取值一一对应）。
+ * - [NONE] 正常成绩
+ * - [PLUS2] +2 秒罚时（成绩按 timeMs + 2000 计算）
+ * - [DNF] 未完成（Did Not Finish），不参与有效平均，平均规则按 WCA 处理
+ */
+object Penalty {
+    const val NONE = 0
+    const val PLUS2 = 1
+    const val DNF = 2
+
+    /** 换算成计入统计的有效毫秒；DNF 返回 null */
+    fun effectiveMs(timeMs: Long, penalty: Int): Long? = when (penalty) {
+        PLUS2 -> timeMs + 2000L
+        DNF -> null
+        else -> timeMs
+    }
+
+    fun label(penalty: Int): String = when (penalty) {
+        PLUS2 -> "+2"
+        DNF -> "DNF"
+        else -> ""
+    }
+}
 
 /**
  * 全局时间显示精度。
@@ -127,6 +153,124 @@ object Stats {
             first10AvgMs = first10?.toLong(),
             improvementPct = improvement,
             consistencyScore = consistency
+        )
+    }
+    /** WCA 滚动平均结果：不够条数返回 enough=false；按规则平均为 DNF 时 dnf=true */
+    data class AvgResult(
+        val enough: Boolean = false,
+        val dnf: Boolean = false,
+        val seconds: Double? = null
+    ) {
+        /** 面板直接显示的文本：-- / DNF / 12.34 */
+        val text: String
+            get() = when {
+                !enough -> "--"
+                dnf || seconds == null -> "DNF"
+                else -> String.format(Locale.US, "%.2f", seconds)
+            }
+    }
+
+    /**
+     * WCA 去尾平均：输入按「最新在前」，null 表示 DNF。
+     * 规则：窗口里超过 1 个 DNF → 平均记为 DNF；恰好 1 个 DNF 时它算最差被去掉；其余去掉最好最差后取平均。
+     */
+    fun aoWca(times: List<Long?>, n: Int): AvgResult {
+        if (n < 3 || times.size < n) return AvgResult()
+        val window = times.take(n)
+        if (window.count { it == null } > 1) return AvgResult(enough = true, dnf = true)
+        val sorted = window.map { it ?: Long.MAX_VALUE }.sorted()
+        val middle = sorted.subList(1, sorted.size - 1)
+        return AvgResult(enough = true, seconds = middle.average() / 1000.0)
+    }
+
+    /** 三次平均（mo3）：任意一次 DNF 即为 DNF */
+    fun mo3(times: List<Long?>): AvgResult {
+        if (times.size < 3) return AvgResult()
+        val window = times.take(3)
+        if (window.any { it == null }) return AvgResult(enough = true, dnf = true)
+        return AvgResult(enough = true, seconds = window.filterNotNull().average() / 1000.0)
+    }
+
+    /** 平均（只算有效成绩，忽略 DNF） */
+    fun avgValid(times: List<Long?>): Double? {
+        val valid = times.filterNotNull()
+        if (valid.isEmpty()) return null
+        return valid.average() / 1000.0
+    }
+
+    /** 观察期倒计时显示：15..1、0、+2（超过 15 秒）、DNF（超过 17 秒） */
+    fun formatInspection(elapsedMs: Long): String = when {
+        elapsedMs > 17000L -> "DNF"
+        elapsedMs > 15000L -> "+2"
+        else -> {
+            val remaining = (15000L - elapsedMs).coerceAtLeast(0L)
+            ((remaining + 999L) / 1000L).toString()
+        }
+    }
+
+    /** 观察期警示等级：0 正常（剩余 ≥ 3 秒内仍算正常）；1 最后 3 秒 / +2 区；2 DNF 区 */
+    fun inspectionLevel(elapsedMs: Long): Int = when {
+        elapsedMs > 17000L -> 2
+        elapsedMs > 12000L -> 1
+        else -> 0
+    }
+
+    /** 总评页「WCA 统计」面板的全部数据（纯函数，方便单测） */
+    data class WcaStats(
+        val total: Int = 0,
+        val dnfCount: Int = 0,
+        val plus2Count: Int = 0,
+        val bestMs: Long? = null,
+        val mo3: AvgResult = AvgResult(),
+        val ao5: AvgResult = AvgResult(),
+        val ao12: AvgResult = AvgResult(),
+        val ao50: AvgResult = AvgResult(),
+        val ao100: AvgResult = AvgResult(),
+        /** 最近 50 次有效成绩（旧→新，null = DNF），给趋势折线图用 */
+        val trend: List<Long?> = emptyList(),
+        /** 今日（本地时区）成绩条数 */
+        val todayCount: Int = 0,
+        /** 连续打卡天数（今天没测则从昨天往前算，不算断） */
+        val streakDays: Int = 0
+    )
+
+    private fun localDay(ms: Long, tzOffsetMs: Long): Long =
+        Math.floorDiv(ms + tzOffsetMs, 86_400_000L)
+
+    /**
+     * 汇总 WCA 统计面板。
+     * [times] 与 [timestamps] 一一对应（最新在前）；[nowMs] 用于算今日 / 连续打卡。
+     */
+    fun wcaStats(
+        times: List<Long?>,
+        timestamps: List<Long>,
+        nowMs: Long,
+        tzOffsetMs: Long = TimeZone.getDefault().getOffset(nowMs).toLong(),
+        trendLimit: Int = 50
+    ): WcaStats {
+        val best = times.filterNotNull().minOrNull()
+        val days = timestamps.map { localDay(it, tzOffsetMs) }.toHashSet()
+        val today = localDay(nowMs, tzOffsetMs)
+        val todayCount = timestamps.count { localDay(it, tzOffsetMs) == today }
+        var cursor = if (today in days) today else today - 1
+        var streak = 0
+        while (cursor in days) {
+            streak++
+            cursor--
+        }
+        return WcaStats(
+            total = times.size,
+            dnfCount = times.count { it == null },
+            plus2Count = 0,
+            bestMs = best,
+            mo3 = mo3(times),
+            ao5 = aoWca(times, 5),
+            ao12 = aoWca(times, 12),
+            ao50 = aoWca(times, 50),
+            ao100 = aoWca(times, 100),
+            trend = times.take(trendLimit).reversed(),
+            todayCount = todayCount,
+            streakDays = streak
         )
     }
 }

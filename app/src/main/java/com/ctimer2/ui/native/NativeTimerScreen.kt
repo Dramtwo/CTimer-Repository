@@ -18,6 +18,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -28,6 +30,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +52,8 @@ import com.ctimer2.ui.theme.GlassStyle
 import com.ctimer2.ui.theme.LocalGlass
 import com.ctimer2.ui.theme.LocalPerfMode
 import com.ctimer2.ui.theme.PerfMode
+import com.ctimer2.ui.components.ResultRow
+import com.ctimer2.util.Penalty
 import com.ctimer2.util.Scramble
 import com.ctimer2.util.ScoreBackup
 import com.ctimer2.util.Stats
@@ -331,6 +336,9 @@ internal fun NativeTimerPage(
     onImport: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    var showResults by remember { mutableStateOf(false) }
+    var detailRow by remember { mutableStateOf<ResultRow?>(null) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -352,6 +360,7 @@ internal fun NativeTimerPage(
                     }
                 },
                 actions = {
+                    TextButton(onClick = { showResults = true }) { Text("成绩 ${vm.solveCounts[vm.currentSessionId] ?: 0}") }
                     TextButton(onClick = {
                         if (vm.scramblePrev()) vm.showHint("打乱 ${vm.scramblePosition}")
                         else vm.showHint("已经是最早的一条打乱")
@@ -413,7 +422,16 @@ internal fun NativeTimerPage(
                             fontSize = if (vm.scrambleHintOn) 12.sp else 16.sp,
                             lineHeight = if (vm.scrambleHintOn) 16.sp else 22.sp,
                             textAlign = TextAlign.Center,
-                            color = if (vm.scrambleHintOn) scheme.onSurfaceVariant else scheme.onSurface
+                            color = if (vm.scrambleHintOn) scheme.onSurfaceVariant else scheme.onSurface,
+                            modifier = Modifier
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                                .clickable {
+                                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                        as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("scramble", vm.scramble))
+                                    vm.showHint("已复制打乱公式")
+                                }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -430,7 +448,10 @@ internal fun NativeTimerPage(
                     NativeStat("avg", Stats.formatStat(vm.avg), Modifier.weight(1f))
                     NativeStat(
                         "last",
-                        vm.lastMs?.let { Stats.format(it) } ?: "--",
+                        when {
+                            vm.solves.firstOrNull()?.penalty == Penalty.DNF -> "DNF"
+                            else -> vm.lastMs?.let { Stats.format(it) } ?: "--"
+                        },
                         Modifier.weight(1f)
                     )
                 }
@@ -452,6 +473,171 @@ internal fun NativeTimerPage(
             }
         }
     }
+
+    // ---- 成绩列表（原生 AlertDialog 容器，复用同一份 resultRows 数据）----
+    if (showResults) {
+        AlertDialog(
+            onDismissRequest = { showResults = false },
+            title = {
+                Text(
+                    "成绩记录 · ${vm.currentSessionName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                val rows = vm.resultRows()
+                if (rows.isEmpty()) {
+                    Text("暂无成绩", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        rows.forEach { row ->
+                            val text = when (row.penalty) {
+                                Penalty.DNF -> "DNF"
+                                Penalty.PLUS2 -> Stats.format(row.timeMs) + "  +2"
+                                else -> Stats.format(row.timeMs)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        showResults = false
+                                        detailRow = row
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "#${row.index}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.width(40.dp)
+                                )
+                                Text(
+                                    text = text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = when (row.penalty) {
+                                        Penalty.DNF -> scheme.error
+                                        Penalty.PLUS2 -> Color(0xFFD9781A)
+                                        else -> scheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                row.deltaMs?.let { d ->
+                                    Text(
+                                        Stats.formatDelta(d),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when {
+                                            d < 0 -> Color(0xFF2E9D5A)
+                                            d > 0 -> scheme.error
+                                            else -> scheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "点任意一条可设置 +2 / DNF、复制打乱或删除",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showResults = false }) { Text("关闭") }
+            }
+        )
+    }
+
+    // ---- 单条成绩操作弹窗 ----
+    detailRow?.let { row ->
+        val target = vm.solves.firstOrNull { it.id == row.id }
+        if (target == null) {
+            detailRow = null
+        } else {
+            AlertDialog(
+                onDismissRequest = { detailRow = null },
+                title = {
+                    val t = when (row.penalty) {
+                        Penalty.DNF -> "DNF"
+                        Penalty.PLUS2 -> Stats.format(row.timeMs) + " (+2)"
+                        else -> Stats.format(row.timeMs)
+                    }
+                    Text("第 ${row.index} 条 · $t", style = MaterialTheme.typography.titleMedium)
+                },
+                text = {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (!target.scramble.isNullOrBlank()) {
+                            Text(
+                                "打乱：${target.scramble}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+                        NativeActionItem("正常成绩", enabled = row.penalty != Penalty.NONE) {
+                            vm.setSolvePenalty(target.id, Penalty.NONE); detailRow = null
+                        }
+                        NativeActionItem("+2 罚时（成绩 +2 秒）", enabled = row.penalty != Penalty.PLUS2) {
+                            vm.setSolvePenalty(target.id, Penalty.PLUS2); detailRow = null
+                        }
+                        NativeActionItem("DNF（未完成）", enabled = row.penalty != Penalty.DNF) {
+                            vm.setSolvePenalty(target.id, Penalty.DNF); detailRow = null
+                        }
+                        if (!target.scramble.isNullOrBlank()) {
+                            NativeActionItem("复制打乱公式") {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                    as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("scramble", target.scramble))
+                                vm.showHint("已复制打乱公式")
+                                detailRow = null
+                            }
+                        }
+                        NativeActionItem("删除这条成绩", danger = true) {
+                            vm.deleteSolveById(target.id); detailRow = null
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { detailRow = null }) { Text("关闭") }
+                }
+            )
+        }
+    }
+}
+
+/** 原生风格弹窗里的操作行 */
+@Composable
+private fun NativeActionItem(
+    text: String,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = when {
+            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.45f)
+            danger -> scheme.error
+            else -> scheme.onSurface
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 9.dp)
+    )
 }
 
 /** 原生风格的时间显示：逐帧只重组这一块；隐藏数字（专注模式）时显示 • • • */
@@ -463,25 +649,46 @@ private fun NativeTimerDisplay(vm: TimerViewModel, isRunning: Boolean) {
             withFrameNanos { displayText = Stats.format(vm.currentElapsedMs()) }
         }
     }
-    LaunchedEffect(isRunning, vm.lastFinishedMs, vm.showMillis) {
-        if (!isRunning) displayText = vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
+    LaunchedEffect(isRunning, vm.lastFinishedMs, vm.showMillis, vm.lastFinishedPenalty) {
+        if (!isRunning) displayText = when {
+            vm.lastFinishedPenalty == Penalty.DNF -> "DNF"
+            else -> vm.lastFinishedMs?.let { Stats.format(it) } ?: "0.00"
+        }
+    }
+    // WCA 观察期倒计时（15..1 / 0 / +2 / DNF）：逐帧刷新只重组这一块
+    val inspecting = vm.inspectionActive
+    var inspectText by remember { mutableStateOf("15") }
+    LaunchedEffect(inspecting) {
+        while (vm.inspectionActive) {
+            withFrameNanos { inspectText = Stats.formatInspection(vm.inspectionElapsedMs()) }
+        }
     }
     val state = vm.timerState
-    // 状态色平滑过渡：待机深色 → 按住橙 → 就绪绿 → 计时主色
+    val inspectingLevel = if (inspecting) Stats.inspectionLevel(vm.inspectionElapsedMs()) else -1
+    // 状态色平滑过渡：待机深色 → 按住橙 → 就绪绿 → 计时主色；观察期蓝 → 橙 → 红
     val color by animateColorAsState(
-        targetValue = when (state) {
-            TimerState.RUNNING -> MaterialTheme.colorScheme.primary
-            TimerState.HOLDING -> Color(0xFFD9781A)
-            TimerState.READY -> Color(0xFF2E9D5A)
-            TimerState.IDLE -> MaterialTheme.colorScheme.onBackground
+        targetValue = when {
+            inspecting -> when (inspectingLevel) {
+                2 -> MaterialTheme.colorScheme.error
+                1 -> Color(0xFFD9781A)
+                else -> MaterialTheme.colorScheme.primary
+            }
+            state == TimerState.RUNNING -> MaterialTheme.colorScheme.primary
+            state == TimerState.HOLDING -> Color(0xFFD9781A)
+            state == TimerState.READY -> Color(0xFF2E9D5A)
+            else -> MaterialTheme.colorScheme.onBackground
         },
         animationSpec = tween(180),
         label = "nativeTimerColor"
     )
-    val shown = if (isRunning && vm.hideRunningTime) "• • •" else displayText
+    val shown = when {
+        inspecting -> inspectText
+        isRunning && vm.hideRunningTime -> "• • •"
+        else -> displayText
+    }
     Text(
         text = shown,
-        fontSize = if (isRunning) 104.sp else 92.sp,
+        fontSize = if (isRunning || inspecting) 104.sp else 92.sp,
         fontWeight = FontWeight.Light,
         fontFamily = FontFamily.Monospace,
         color = color,
